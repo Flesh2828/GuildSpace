@@ -1,9 +1,11 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import { useApp } from '@/context/AppContext';
 import { getRoleDisplayLabel, isAdminRole } from '@/lib/authHelpers';
+import { Reservation } from '@/types';
 import { MlReservationInsightsStrip } from '@/components/MlWidgets';
+import { ReservationActionModal } from '@/components/ReservationActionModal';
 import {
   Building2,
   Clock,
@@ -30,6 +32,10 @@ export const DashboardView = () => {
   } = useApp();
 
   const isUserAdmin = isAdminRole(currentUser.role);
+  const [actionModal, setActionModal] = useState<{
+    mode: 'APPROVE' | 'REJECT';
+    reservation: Reservation;
+  } | null>(null);
 
   // Metrics for Admin
   const activeRoomsCount = rooms.filter((r) => r.status === 'ACTIVE').length;
@@ -316,27 +322,13 @@ export const DashboardView = () => {
 
                         <div className="flex items-center gap-2 flex-shrink-0">
                           <button
-                            onClick={() => {
-                              const reason = prompt('Masukkan alasan penolakan:');
-                              if (reason !== null && reason.trim() !== '') {
-                                rejectReservation(res.id, reason);
-                              } else if (reason !== null) {
-                                alert('Alasan penolakan wajib diisi!');
-                              }
-                            }}
+                            onClick={() => setActionModal({ mode: 'REJECT', reservation: res })}
                             className="px-3.5 py-2 rounded-xl bg-white/85 border border-rose-300 text-rose-700 hover:bg-rose-50 text-xs font-bold transition-all"
                           >
                             Tolak
                           </button>
                           <button
-                            onClick={() => {
-                              if (confirm(`Setujui pengajuan "${res.purpose}"?`)) {
-                                approveReservation(
-                                  res.id,
-                                  `Disetujui oleh ${getRoleDisplayLabel(currentUser.role)} dari dashboard.`
-                                );
-                              }
-                            }}
+                            onClick={() => setActionModal({ mode: 'APPROVE', reservation: res })}
                             className="px-3.5 py-2 rounded-xl btn-teal text-xs font-bold"
                           >
                             Setujui
@@ -523,6 +515,29 @@ export const DashboardView = () => {
           </div>
         </div>
       </div>
+
+      {/* Approve / Reject Modal with Card Catalog */}
+      <ReservationActionModal
+        isOpen={Boolean(actionModal)}
+        mode={actionModal?.mode || 'APPROVE'}
+        reservation={actionModal?.reservation || null}
+        roomName={
+          actionModal
+            ? rooms.find((r) => r.id === actionModal.reservation.roomId)?.name
+            : undefined
+        }
+        defaultNote={`Disetujui oleh ${getRoleDisplayLabel(currentUser.role)} dari dashboard.`}
+        onClose={() => setActionModal(null)}
+        onConfirm={(reason) => {
+          if (!actionModal) return;
+          if (actionModal.mode === 'APPROVE') {
+            approveReservation(actionModal.reservation.id, reason);
+          } else {
+            rejectReservation(actionModal.reservation.id, reason);
+          }
+          setActionModal(null);
+        }}
+      />
     </div>
   );
 };

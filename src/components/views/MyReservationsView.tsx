@@ -5,6 +5,7 @@ import { useApp } from '@/context/AppContext';
 import { Reservation } from '@/types';
 import { QrCodeCanvas } from '@/components/QrCodeCanvas';
 import { MlReservationInsightsStrip } from '@/components/MlWidgets';
+import { ReservationActionModal } from '@/components/ReservationActionModal';
 import {
   generateDynamicQrToken,
   validateGeofence,
@@ -53,6 +54,7 @@ export const MyReservationsView = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSlipReservation, setSelectedSlipReservation] = useState<Reservation | null>(null);
   const [selectedQrReservation, setSelectedQrReservation] = useState<Reservation | null>(null);
+  const [cancelTargetReservation, setCancelTargetReservation] = useState<Reservation | null>(null);
   const [countdownSeconds, setCountdownSeconds] = useState<number>(14 * 60 + 58);
   const [qrNowMs, setQrNowMs] = useState<number>(() => Date.now());
   const [geoMode, setGeoMode] = useState<'INSIDE' | 'OUTSIDE' | 'REAL_GPS'>('INSIDE');
@@ -129,10 +131,13 @@ export const MyReservationsView = () => {
   };
 
   const handleCancel = (r: Reservation) => {
-    const reason = prompt('Masukkan alasan pembatalan reservasi:');
-    if (reason !== null) {
-      cancelReservation(r.id, reason.trim() || 'Dibatalkan oleh pemesan.');
-    }
+    setCancelTargetReservation(r);
+  };
+
+  const handleConfirmCancel = (reason: string) => {
+    if (!cancelTargetReservation) return;
+    cancelReservation(cancelTargetReservation.id, reason);
+    setCancelTargetReservation(null);
   };
 
   const buildQrPayload = (res: Reservation) => {
@@ -716,6 +721,20 @@ export const MyReservationsView = () => {
           </div>
         </div>
       )}
+
+      {/* Cancel Reservation Modal with Card Catalog */}
+      <ReservationActionModal
+        isOpen={Boolean(cancelTargetReservation)}
+        mode="CANCEL"
+        reservation={cancelTargetReservation}
+        roomName={
+          cancelTargetReservation
+            ? rooms.find((r) => r.id === cancelTargetReservation.roomId)?.name
+            : undefined
+        }
+        onClose={() => setCancelTargetReservation(null)}
+        onConfirm={handleConfirmCancel}
+      />
     </div>
   );
 };

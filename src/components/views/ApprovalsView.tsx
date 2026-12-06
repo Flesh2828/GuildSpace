@@ -5,6 +5,7 @@ import { useApp } from '@/context/AppContext';
 import { getRoleDisplayLabel } from '@/lib/authHelpers';
 import { Reservation } from '@/types';
 import { MlReservationInsightsStrip } from '@/components/MlWidgets';
+import { ReservationActionModal } from '@/components/ReservationActionModal';
 import {
   CheckCircle2,
   XCircle,
@@ -12,7 +13,6 @@ import {
   Search,
   Eye,
   FileCheck,
-  AlertTriangle,
   History,
   X,
   ShieldCheck,
@@ -27,8 +27,10 @@ export const ApprovalsView = () => {
   );
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedReservation, setSelectedReservation] = useState<Reservation | null>(null);
-  const [rejectModalOpen, setRejectModalOpen] = useState(false);
-  const [rejectionReason, setRejectionReason] = useState('');
+  const [actionModal, setActionModal] = useState<{
+    mode: 'APPROVE' | 'REJECT';
+    reservation: Reservation;
+  } | null>(null);
 
   const filteredReservations = useMemo(() => {
     return reservations.filter((r) => {
@@ -70,36 +72,24 @@ export const ApprovalsView = () => {
   };
 
   const handleApprove = (reservation: Reservation) => {
-    if (
-      confirm(
-        `Konfirmasi: Setujui pengajuan "${reservation.purpose}" oleh ${reservation.userName}?`
-      )
-    ) {
-      const res = approveReservation(
-        reservation.id,
-        `Disetujui oleh ${getRoleDisplayLabel(currentUser.role)}.`
-      );
-      if (res.success && selectedReservation?.id === reservation.id) {
-        setSelectedReservation(null);
-      }
-    }
+    setActionModal({ mode: 'APPROVE', reservation });
   };
 
   const handleOpenReject = (reservation: Reservation) => {
-    setSelectedReservation(reservation);
-    setRejectionReason('');
-    setRejectModalOpen(true);
+    setActionModal({ mode: 'REJECT', reservation });
   };
 
-  const handleConfirmReject = () => {
-    if (!rejectionReason.trim()) {
-      alert('Alasan penolakan wajib diisi!');
-      return;
-    }
-    if (selectedReservation) {
-      const res = rejectReservation(selectedReservation.id, rejectionReason.trim());
-      if (res.success) {
-        setRejectModalOpen(false);
+  const handleConfirmAction = (reason: string) => {
+    if (!actionModal) return;
+    const { mode, reservation } = actionModal;
+    const res =
+      mode === 'APPROVE'
+        ? approveReservation(reservation.id, reason)
+        : rejectReservation(reservation.id, reason);
+
+    if (res.success) {
+      setActionModal(null);
+      if (selectedReservation?.id === reservation.id) {
         setSelectedReservation(null);
       }
     }
@@ -318,7 +308,7 @@ export const ApprovalsView = () => {
       </div>
 
       {/* Detail Review Modal with Full ML Breakdown */}
-      {selectedReservation && !rejectModalOpen && (
+      {selectedReservation && !actionModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-md">
           <div className="glass-dock rounded-[28px] max-w-2xl w-full p-6 space-y-5 relative max-h-[90vh] overflow-y-auto">
             <button
@@ -491,43 +481,20 @@ export const ApprovalsView = () => {
         </div>
       )}
 
-      {/* Mandatory Reason Rejection Modal */}
-      {rejectModalOpen && selectedReservation && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-md">
-          <div className="glass-dock rounded-[28px] max-w-md w-full p-6 space-y-4">
-            <div className="flex items-center gap-2.5 text-rose-700">
-              <AlertTriangle className="w-5 h-5" />
-              <h3 className="text-base font-extrabold text-slate-900">Tolak Pengajuan Reservasi</h3>
-            </div>
-            <p className="text-xs text-slate-600">
-              Pengajuan <span className="font-mono font-bold">{selectedReservation.id}</span> oleh{' '}
-              <strong>{selectedReservation.userName}</strong>. Masukkan alasan penolakan resmi:
-            </p>
-            <textarea
-              rows={3}
-              required
-              value={rejectionReason}
-              onChange={(e) => setRejectionReason(e.target.value)}
-              placeholder="Contoh: Ruangan dijadwalkan untuk kalibrasi peralatan laboratorium pada jam tersebut."
-              className="w-full p-3 text-xs rounded-2xl glass-input text-slate-900"
-            />
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                onClick={() => setRejectModalOpen(false)}
-                className="py-2.5 rounded-xl glass-pill text-slate-700 font-bold text-xs"
-              >
-                Batal
-              </button>
-              <button
-                onClick={handleConfirmReject}
-                className="py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-xs shadow-md"
-              >
-                Konfirmasi Tolak
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Approve / Reject Modal with Card Catalog */}
+      <ReservationActionModal
+        isOpen={Boolean(actionModal)}
+        mode={actionModal?.mode || 'APPROVE'}
+        reservation={actionModal?.reservation || null}
+        roomName={
+          actionModal
+            ? rooms.find((r) => r.id === actionModal.reservation.roomId)?.name
+            : undefined
+        }
+        defaultNote={`Disetujui oleh ${getRoleDisplayLabel(currentUser.role)}.`}
+        onClose={() => setActionModal(null)}
+        onConfirm={handleConfirmAction}
+      />
     </div>
   );
 };
