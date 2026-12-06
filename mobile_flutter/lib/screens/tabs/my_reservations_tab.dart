@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/date_formatter.dart';
+import '../../utils/qr_geofence_helper.dart';
 import '../../models/reservation_model.dart';
 import '../../services/supabase_service.dart';
 import '../../widgets/shimmer_loading.dart';
@@ -100,6 +102,9 @@ class _MyReservationsTabState extends State<MyReservationsTab> {
   }
 
   void _showQrPassModal(ReservationModel res) {
+    bool simulateInsideRoom = true;
+    Timer? rotationTimer;
+
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -120,6 +125,25 @@ class _MyReservationsTabState extends State<MyReservationsTab> {
 
         return StatefulBuilder(
           builder: (context, setModalState) {
+            rotationTimer ??= Timer.periodic(const Duration(seconds: 1), (_) {
+              if (ctx.mounted) {
+                setModalState(() {});
+              } else {
+                rotationTimer?.cancel();
+              }
+            });
+
+            final dynamicQr = QrGeofenceHelper.generateDynamicToken(res);
+            final roomLat = res.room?.latitude ?? QrGeofenceHelper.defaultCampusLat;
+            final roomLng = res.room?.longitude ?? QrGeofenceHelper.defaultCampusLng;
+            final userLat = simulateInsideRoom ? roomLat + 0.00009 : roomLat + 0.0038;
+            final userLng = simulateInsideRoom ? roomLng + 0.00006 : roomLng + 0.0004;
+            final geoCheck = QrGeofenceHelper.validateGeofence(
+              userLat: userLat,
+              userLng: userLng,
+              room: res.room,
+            );
+
             return SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(24, 20, 24, 32),
               child: Column(
@@ -144,7 +168,7 @@ class _MyReservationsTabState extends State<MyReservationsTab> {
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: const Text(
-                          'GS SMART PASS',
+                          'DYNAMIC QR + GPS',
                           style: TextStyle(
                             fontSize: 10,
                             fontWeight: FontWeight.w800,
@@ -155,7 +179,7 @@ class _MyReservationsTabState extends State<MyReservationsTab> {
                       ),
                       const SizedBox(width: 8),
                       const Text(
-                        'Tiket Presensi Digital',
+                        'Presensi Anti-Cheat',
                         style: TextStyle(
                           fontSize: 17,
                           fontWeight: FontWeight.bold,
@@ -166,13 +190,13 @@ class _MyReservationsTabState extends State<MyReservationsTab> {
                   ),
                   const SizedBox(height: 4),
                   const Text(
-                    'Sistem Presensi Fisik Anti Ghost-Booking • GuildSpace Hub',
+                    'Token QR berputar tiap 30 detik + Validasi Radius Geofencing',
                     style: TextStyle(fontSize: 11, color: AppColors.textSecondary),
                     textAlign: TextAlign.center,
                   ),
                   const SizedBox(height: 16),
 
-                  // QR Box with Dynamic Payload
+                  // QR Box with Dynamic Rotating Payload
                   Container(
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
@@ -186,14 +210,85 @@ class _MyReservationsTabState extends State<MyReservationsTab> {
                         ),
                       ],
                     ),
-                    child: QrImageView(
-                      data: 'GUILDSPACE:PASS:${res.id}:${res.roomId}:${res.status}',
-                      version: QrVersions.auto,
-                      size: 180.0,
-                      backgroundColor: Colors.white,
+                    child: Column(
+                      children: [
+                        QrImageView(
+                          data: dynamicQr.payloadJson,
+                          version: QrVersions.auto,
+                          size: 172.0,
+                          backgroundColor: Colors.white,
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          '${dynamicQr.token} • Rotasi: ${dynamicQr.secondsRemaining}d',
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.brandTealDark,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 12),
+
+                  // Geofencing Anti-Cheat Radius Selector & Live Validation
+                  if (isApproved) ...[
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: geoCheck.valid
+                            ? AppColors.statusAvailableBg
+                            : AppColors.statusRejectedBg,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: geoCheck.valid
+                              ? AppColors.statusAvailable
+                              : AppColors.statusRejected,
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: ChoiceChip(
+                                  selected: simulateInsideRoom,
+                                  label: const Text('Dalam Ruang (~12m)',
+                                      style: TextStyle(fontSize: 10.5)),
+                                  onSelected: (_) =>
+                                      setModalState(() => simulateInsideRoom = true),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: ChoiceChip(
+                                  selected: !simulateInsideRoom,
+                                  label: const Text('Luar Kampus (~420m)',
+                                      style: TextStyle(fontSize: 10.5)),
+                                  onSelected: (_) =>
+                                      setModalState(() => simulateInsideRoom = false),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            geoCheck.message,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: geoCheck.valid
+                                  ? AppColors.statusAvailable
+                                  : AppColors.statusRejected,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
 
                   // Dynamic Anti Ghost-Booking Countdown Box
                   if (isApproved)
@@ -423,21 +518,37 @@ class _MyReservationsTabState extends State<MyReservationsTab> {
                     ElevatedButton.icon(
                       onPressed: () async {
                         final messenger = ScaffoldMessenger.of(context);
-                        await SupabaseService.checkInReservation(res.id);
-                        if (ctx.mounted) Navigator.pop(ctx);
-                        _loadReservations();
-                        if (!mounted) return;
-                        messenger.showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              'Check-In Sukses! Ruangan ${res.roomDisplayName} kini Aktif Digunakan.',
+                        try {
+                          final geo = await SupabaseService.checkInWithGeofenceAndQr(
+                            reservationId: res.id,
+                            dynamicQrToken: dynamicQr.token,
+                            userLat: userLat,
+                            userLng: userLng,
+                          );
+                          rotationTimer?.cancel();
+                          if (ctx.mounted) Navigator.pop(ctx);
+                          _loadReservations();
+                          if (!mounted) return;
+                          messenger.showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                'Check-In Sukses (${geo.distanceMeters}m)! Ruangan ${res.roomDisplayName} Aktif Digunakan.',
+                              ),
+                              backgroundColor: AppColors.statusInUse,
                             ),
-                            backgroundColor: AppColors.statusInUse,
-                          ),
-                        );
+                          );
+                        } catch (e) {
+                          if (!mounted) return;
+                          messenger.showSnackBar(
+                            SnackBar(
+                              content: Text(e.toString().replaceFirst('Exception: ', '')),
+                              backgroundColor: AppColors.statusRejected,
+                            ),
+                          );
+                        }
                       },
                       icon: const Icon(Icons.qr_code_scanner_rounded, size: 18),
-                      label: const Text('Simulasikan Scan Presensi Fisik (Check-In)'),
+                      label: const Text('Verifikasi QR Dinamis & Geofencing'),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: AppColors.statusAvailable,
                         foregroundColor: Colors.white,

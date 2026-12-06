@@ -105,6 +105,15 @@ class _AvailabilityCalendarScreenState
         0,
       );
 
+      // Check overlap with synced academic / Sarpras schedule blocks
+      String? academicReason;
+      for (final block in SupabaseService.cachedAcademicBlocks) {
+        if (block.roomId == _selectedRoomId && block.overlaps(start, end)) {
+          academicReason = block.reason;
+          break;
+        }
+      }
+
       // Check overlap with approved reservations
       ReservationModel? bookedRes;
       for (final r in _reservations) {
@@ -122,7 +131,8 @@ class _AvailabilityCalendarScreenState
         'endHour': '${(hour + 1).toString().padLeft(2, '0')}:00',
         'start': start,
         'end': end,
-        'isBooked': bookedRes != null,
+        'isBooked': bookedRes != null || academicReason != null,
+        'academicReason': academicReason,
         'reservation': bookedRes,
       });
     }
@@ -395,6 +405,7 @@ class _AvailabilityCalendarScreenState
                   // Hourly Slot Cards
                   ...timeSlots.map((slot) {
                     final isBooked = slot['isBooked'] as bool;
+                    final academicReason = slot['academicReason'] as String?;
                     final res = slot['reservation'] as ReservationModel?;
                     final timeRange =
                         '${slot['startHour']} - ${slot['endHour']} WIB';
@@ -459,9 +470,11 @@ class _AvailabilityCalendarScreenState
                                     const SizedBox(width: 6),
                                     Expanded(
                                       child: Text(
-                                        isBooked
-                                            ? 'Terpakai'
-                                            : 'Tersedia',
+                                        academicReason != null
+                                            ? 'Kuliah SIAKAD'
+                                            : isBooked
+                                                ? 'Terpakai'
+                                                : 'Tersedia',
                                         style: TextStyle(
                                           fontSize: 12,
                                           fontWeight: FontWeight.bold,
@@ -475,7 +488,18 @@ class _AvailabilityCalendarScreenState
                                     ),
                                   ],
                                 ),
-                                if (isBooked && res != null) ...[
+                                if (academicReason != null) ...[
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    academicReason,
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      color: AppColors.textSecondary,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ] else if (isBooked && res != null) ...[
                                   const SizedBox(height: 4),
                                   Text(
                                     '${res.purpose} (${res.organization})',

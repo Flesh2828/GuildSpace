@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import '../../theme/app_theme.dart';
 import '../../models/user_model.dart';
 import '../../services/supabase_service.dart';
-import '../../services/mock_data.dart';
+import '../guild_hub_screen.dart';
+import '../integrations_screen.dart';
+import '../academic_sync_screen.dart';
+import '../admin_reports_screen.dart';
 
 class ProfileTab extends StatelessWidget {
   final UserModel? userProfile;
@@ -56,17 +59,6 @@ class ProfileTab extends StatelessWidget {
     }
   }
 
-  void _switchUser(BuildContext context, UserModel user) {
-    SupabaseService.setCurrentUser(user);
-    onProfileUpdated?.call();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Beralih akun ke: ${user.name} (${user.roleLabel})'),
-        backgroundColor: AppColors.primary,
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final user = userProfile ?? SupabaseService.currentUser;
@@ -98,6 +90,12 @@ class ProfileTab extends StatelessWidget {
                     decoration: BoxDecoration(
                       gradient: AppColors.welcomeGradient,
                       shape: BoxShape.circle,
+                      image: (user.avatarUrl != null && user.avatarUrl!.isNotEmpty)
+                          ? DecorationImage(
+                              image: NetworkImage(user.avatarUrl!),
+                              fit: BoxFit.cover,
+                            )
+                          : null,
                       boxShadow: [
                         BoxShadow(
                           color: AppColors.primary.withValues(alpha: 0.3),
@@ -106,16 +104,18 @@ class ProfileTab extends StatelessWidget {
                         ),
                       ],
                     ),
-                    child: Center(
-                      child: Text(
-                        name.isNotEmpty ? name[0].toUpperCase() : 'U',
-                        style: const TextStyle(
-                          fontSize: 32,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
+                    child: (user.avatarUrl != null && user.avatarUrl!.isNotEmpty)
+                        ? null
+                        : Center(
+                            child: Text(
+                              name.isNotEmpty ? name[0].toUpperCase() : 'U',
+                              style: const TextStyle(
+                                fontSize: 32,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
                   ),
                   const SizedBox(height: 14),
                   Text(
@@ -188,17 +188,17 @@ class ProfileTab extends StatelessWidget {
                   _buildInfoRow(
                     Icons.security_rounded,
                     'Tipe Otentikasi',
-                    'SSO Terintegrasi (Supabase & Google Cloud)',
+                    'Google OAuth • Supabase Auth (${user.roleLabel})',
                   ),
                 ],
               ),
             ),
 
-            const SizedBox(height: 20),
+            const SizedBox(height: 16),
 
-            // Quick Switcher Demo Accounts
+            // Modul GuildSpace (Akses Cepat 6 Fitur Terpadu)
             Container(
-              padding: const EdgeInsets.all(18),
+              padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
                 color: AppColors.surface,
                 borderRadius: BorderRadius.circular(18),
@@ -207,92 +207,96 @@ class ProfileTab extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Row(
-                    children: [
-                      Icon(Icons.swap_horiz_rounded,
-                          size: 18, color: AppColors.statusPending),
-                      SizedBox(width: 8),
-                      Text(
-                        'Ganti Peran Akun Demo',
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.bold,
-                          color: AppColors.textPrimary,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
                   const Text(
-                    'Pilih akun untuk menguji hak akses (Mahasiswa, Dosen, Admin):',
-                    style:
-                        TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                    'Ekosistem & Modul GuildSpace',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.textPrimary,
+                    ),
                   ),
-                  const SizedBox(height: 14),
-                  ...SeedData.demoUsers.map((u) {
-                    final isCurrent = u.id == user.id;
-                    return InkWell(
-                      onTap: () => _switchUser(context, u),
-                      borderRadius: BorderRadius.circular(12),
-                      child: Container(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: isCurrent
-                              ? AppColors.primary.withValues(alpha: 0.15)
-                              : AppColors.surfaceVariant,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: isCurrent
-                                ? AppColors.primary
-                                : AppColors.border,
+                  const SizedBox(height: 10),
+                  _buildModuleTile(
+                    context,
+                    icon: Icons.groups_rounded,
+                    title: 'Guild Hub (Komunitas & Agenda)',
+                    subtitle: 'Kelola anggota, peran, dan agenda terhubung booking',
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const GuildHubScreen()),
+                    ),
+                  ),
+                  _buildModuleTile(
+                    context,
+                    icon: Icons.forum_rounded,
+                    title: 'Bot Discord',
+                    subtitle: 'Atur webhook Discord notifikasi otomatis & log pengiriman',
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const IntegrationsScreen()),
+                    ),
+                  ),
+                  if (user.isPengelola)
+                    _buildModuleTile(
+                      context,
+                      icon: Icons.sync_rounded,
+                      title: 'Sinkronisasi Jadwal SIAKAD / Sarpras',
+                      subtitle: 'Kunci slot kuliah reguler agar anti-bentrok',
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const AcademicSyncScreen()),
+                      ),
+                    ),
+                  if (user.isAdmin)
+                    _buildModuleTile(
+                      context,
+                      icon: Icons.assessment_rounded,
+                      title: 'Dashboard Pengelola & Export Report',
+                      subtitle: 'Utilisasi ruang, jam sibuk, no-show & export CSV/Excel',
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const AdminReportsScreen()),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+
+            const SizedBox(height: 20),
+
+            // Informasi Keamanan Role Otomatis
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: AppColors.borderSubtle),
+              ),
+              child: const Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.verified_user_rounded,
+                      size: 20, color: AppColors.brandTeal),
+                  SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Hak Akses Terproteksi Supabase RLS',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            color: AppColors.textPrimary,
                           ),
                         ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  u.name,
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: isCurrent
-                                        ? FontWeight.bold
-                                        : FontWeight.w600,
-                                    color: isCurrent
-                                        ? AppColors.primaryLight
-                                        : AppColors.textPrimary,
-                                  ),
-                                ),
-                                Text(
-                                  u.roleLabel,
-                                  style: const TextStyle(
-                                    fontSize: 11,
-                                    color: AppColors.textMuted,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            if (isCurrent)
-                              const Icon(Icons.check_circle_rounded,
-                                  color: AppColors.primaryLight, size: 18)
-                            else
-                              const Text(
-                                'Pilih',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: AppColors.textSecondary,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                          ],
+                        SizedBox(height: 4),
+                        Text(
+                          'Role Anda ditetapkan otomatis oleh server Supabase berdasarkan domain Google atau tabel whitelist dan tidak dapat diubah dari sisi aplikasi.',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: AppColors.textSecondary,
+                          ),
                         ),
-                      ),
-                    );
-                  }),
+                      ],
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -319,10 +323,45 @@ class ProfileTab extends StatelessWidget {
                 ),
               ),
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 28),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildModuleTile(
+    BuildContext context, {
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    return ListTile(
+      dense: true,
+      contentPadding: EdgeInsets.zero,
+      leading: Container(
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: AppColors.brandMint,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Icon(icon, size: 18, color: AppColors.brandTealDark),
+      ),
+      title: Text(
+        title,
+        style: const TextStyle(
+          fontSize: 12.5,
+          fontWeight: FontWeight.w700,
+          color: AppColors.textPrimary,
+        ),
+      ),
+      subtitle: Text(
+        subtitle,
+        style: const TextStyle(fontSize: 11, color: AppColors.textMuted),
+      ),
+      trailing: const Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+      onTap: onTap,
     );
   }
 

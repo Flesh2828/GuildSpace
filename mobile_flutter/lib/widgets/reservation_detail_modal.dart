@@ -689,7 +689,7 @@ class ReservationDetailModal extends StatelessWidget {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      attachment,
+                                      reservation.attachmentDisplayName ?? attachment,
                                       style: const TextStyle(
                                         fontSize: 13,
                                         fontWeight: FontWeight.bold,
@@ -749,8 +749,8 @@ class ReservationDetailModal extends StatelessWidget {
               ),
             ),
 
-            // Action Buttons for Admin or Requester
-            if (isAdmin && isPending) ...[
+            // Action Buttons for Admin Sarpras only
+            if (isAdmin && SupabaseService.currentUser.isAdmin && isPending) ...[
               Container(
                 padding: const EdgeInsets.fromLTRB(20, 12, 20, 10),
                 decoration: const BoxDecoration(

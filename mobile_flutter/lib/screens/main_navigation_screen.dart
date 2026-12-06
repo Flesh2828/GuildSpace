@@ -89,7 +89,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     final isAdmin = _currentUser.isAdmin;
 
     // 5 Primary Navigation Tabs strictly segmented by Role:
-    // Admin: [Beranda, Ruangan, Kalender, Persetujuan, Profil]
+    // Admin Sarpras: [Beranda, Ruangan, Kalender, Persetujuan, Profil]
     // Mahasiswa / Dosen / Staf: [Beranda, Ruangan, Kalender, Reservasi Saya, Profil]
     final List<Widget> screens = [
       HomeTab(
@@ -118,7 +118,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     final safeIndex = _currentIndex < screens.length ? _currentIndex : 0;
 
     return Scaffold(
-      extendBody: true, // Memungkinkan frosted glass dock membias konten di belakangnya
+      extendBody: false,
       backgroundColor: AppColors.canvasMeshStart,
       appBar: PreferredSize(
         preferredSize: const Size.fromHeight(60),
@@ -133,10 +133,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                   child: Row(
                     children: [
                       Container(
-                        width: 32,
-                        height: 32,
+                        width: 34,
+                        height: 34,
                         decoration: BoxDecoration(
-                          gradient: AppColors.brandGradient,
                           borderRadius: BorderRadius.circular(10),
                           boxShadow: [
                             BoxShadow(
@@ -146,15 +145,13 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                             ),
                           ],
                         ),
-                        child: const Center(
-                          child: Text(
-                            'GS',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.w900,
-                              fontSize: 12.5,
-                              letterSpacing: -0.5,
-                            ),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: Image.asset(
+                            'assets/images/guildspace_logo.png',
+                            width: 34,
+                            height: 34,
+                            fit: BoxFit.cover,
                           ),
                         ),
                       ),
@@ -255,20 +252,27 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                             CircleAvatar(
                               radius: 9.5,
                               backgroundColor: AppColors.brandIndigo,
-                              child: Text(
-                                _currentUser.name.isNotEmpty
-                                    ? _currentUser.name[0].toUpperCase()
-                                    : 'U',
-                                style: const TextStyle(
-                                  fontSize: 9,
-                                  fontWeight: FontWeight.w800,
-                                  color: Colors.white,
-                                ),
-                              ),
+                              backgroundImage: (_currentUser.avatarUrl != null &&
+                                      _currentUser.avatarUrl!.isNotEmpty)
+                                  ? NetworkImage(_currentUser.avatarUrl!)
+                                  : null,
+                              child: (_currentUser.avatarUrl != null &&
+                                      _currentUser.avatarUrl!.isNotEmpty)
+                                  ? null
+                                  : Text(
+                                      _currentUser.name.isNotEmpty
+                                          ? _currentUser.name[0].toUpperCase()
+                                          : 'U',
+                                      style: const TextStyle(
+                                        fontSize: 9,
+                                        fontWeight: FontWeight.w800,
+                                        color: Colors.white,
+                                      ),
+                                    ),
                             ),
                             const SizedBox(width: 4),
                             Text(
-                              isAdmin ? 'Admin' : _currentUser.roleLabel,
+                              _currentUser.isAdmin ? 'Admin' : _currentUser.roleLabel,
                               style: GoogleFonts.plusJakartaSans(
                                 fontSize: 10,
                                 fontWeight: FontWeight.w800,

@@ -12,6 +12,10 @@ import '../../widgets/reservation_detail_modal.dart';
 import '../../widgets/glass_surface.dart';
 import '../../widgets/status_badge.dart';
 import '../booking_form_screen.dart';
+import '../guild_hub_screen.dart';
+import '../integrations_screen.dart';
+import '../academic_sync_screen.dart';
+import '../admin_reports_screen.dart';
 
 class HomeTab extends StatefulWidget {
   final UserModel? userProfile;
@@ -90,7 +94,7 @@ class _HomeTabState extends State<HomeTab> {
     if (!user.isAdmin) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Hanya Admin yang berhak menyetujui pengajuan'),
+          content: Text('Hanya Admin Sarpras yang berhak menyetujui pengajuan'),
           backgroundColor: AppColors.statusRejected,
         ),
       );
@@ -203,6 +207,7 @@ class _HomeTabState extends State<HomeTab> {
   Widget build(BuildContext context) {
     final user = widget.userProfile ?? SupabaseService.currentUser;
     final isAdmin = user.isAdmin;
+    final canSyncSiakad = user.isPengelola;
 
     // Metrics computation
     final activeRoomsCount = _rooms.where((r) => r.status.toUpperCase() == 'ACTIVE').length;
@@ -262,7 +267,14 @@ class _HomeTabState extends State<HomeTab> {
               ),
             const SizedBox(height: 18),
 
-            // 3. HERO GLASS CARD: JADWAL PEMAKAIAN BERIKUTNYA (User) OR PERLU PERSETUJUAN (Admin)
+            // 2B. GUILDSPACE ECOSYSTEM QUICK HUB (Guild Hub, Bot Discord, SIAKAD Sync, Export Sarpras)
+            _buildGuildSpaceEcosystemRow(
+              isAdmin: isAdmin,
+              canSyncSiakad: canSyncSiakad,
+            ),
+            const SizedBox(height: 18),
+
+            // 3. HERO GLASS CARD: JADWAL PEMAKAIAN BERIKUTNYA (User/Dosen) OR PERLU PERSETUJUAN (Admin)
             if (isAdmin)
               _buildAdminPendingSection(pendingReservations)
             else
@@ -282,6 +294,104 @@ class _HomeTabState extends State<HomeTab> {
   }
 
   // --- SUB-COMPONENTS ---
+
+  Widget _buildGuildSpaceEcosystemRow({
+    required bool isAdmin,
+    required bool canSyncSiakad,
+  }) {
+    final items = <Map<String, dynamic>>[
+      {
+        'label': 'Guild Hub',
+        'sub': '${SupabaseService.cachedGuilds.length} Komunitas',
+        'icon': Icons.groups_rounded,
+        'color': AppColors.brandTeal,
+        'screen': const GuildHubScreen(),
+      },
+      {
+        'label': 'Bot Discord',
+        'sub': 'Notif Otomatis',
+        'icon': Icons.forum_rounded,
+        'color': Colors.indigo,
+        'screen': const IntegrationsScreen(),
+      },
+      if (canSyncSiakad)
+        {
+          'label': 'Sinkron SIAKAD',
+          'sub': '${SupabaseService.cachedAcademicBlocks.length} Kuliah',
+          'icon': Icons.sync_rounded,
+          'color': Colors.blue.shade700,
+          'screen': const AcademicSyncScreen(),
+        },
+      if (isAdmin)
+        {
+          'label': 'Export Sarpras',
+          'sub': 'PDF & Excel',
+          'icon': Icons.assessment_rounded,
+          'color': AppColors.statusAvailable,
+          'screen': const AdminReportsScreen(),
+        },
+    ];
+
+    return SizedBox(
+      height: 76,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: items.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 10),
+        itemBuilder: (context, idx) {
+          final item = items[idx];
+          return InkWell(
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => item['screen'] as Widget),
+            ),
+            borderRadius: BorderRadius.circular(18),
+            child: GlassCard(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: (item['color'] as Color).withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Icon(
+                      item['icon'] as IconData,
+                      size: 18,
+                      color: item['color'] as Color,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        item['label'] as String,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                      Text(
+                        item['sub'] as String,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 10,
+                          color: AppColors.textMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
 
   Widget _buildTopHeader(UserModel user, bool isAdmin, int pendingAdminCount) {
     return Row(
@@ -346,7 +456,7 @@ class _HomeTabState extends State<HomeTab> {
                       ),
                     ),
                     child: Text(
-                      isAdmin ? 'ADMINISTRATOR' : user.roleLabel.toUpperCase(),
+                      user.isAdmin ? 'ADMINISTRATOR' : user.roleLabel.toUpperCase(),
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 9.5,
                         fontWeight: FontWeight.w800,
@@ -358,7 +468,12 @@ class _HomeTabState extends State<HomeTab> {
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      user.department ?? (isAdmin ? 'Sarpras Kampus' : 'Civitas'),
+                      user.department ??
+                          (user.isAdmin
+                              ? 'Sarpras Kampus'
+                              : user.isDosen
+                                  ? 'Dosen / Pengelola'
+                                  : 'Civitas'),
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 11,
                         color: AppColors.textMuted,
@@ -1070,14 +1185,19 @@ class _HomeTabState extends State<HomeTab> {
                     const SizedBox(height: 6),
                     Row(
                       children: [
-                        const Icon(Icons.attach_file_rounded, size: 13, color: AppColors.brandTeal),
+                        const Icon(Icons.attach_file_rounded,
+                            size: 13, color: AppColors.brandTeal),
                         const SizedBox(width: 4),
-                        Text(
-                          res.attachmentInfo!,
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.brandTeal,
+                        Expanded(
+                          child: Text(
+                            res.attachmentDisplayName ?? res.attachmentInfo!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.brandTeal,
+                            ),
                           ),
                         ),
                       ],

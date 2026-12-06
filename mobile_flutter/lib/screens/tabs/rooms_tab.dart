@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../../theme/app_theme.dart';
@@ -6,6 +7,7 @@ import '../../services/supabase_service.dart';
 import '../../widgets/shimmer_loading.dart';
 import '../booking_form_screen.dart';
 import '../availability_calendar_screen.dart';
+import '../room_form_screen.dart';
 
 class RoomsTab extends StatefulWidget {
   const RoomsTab({super.key});
@@ -18,6 +20,7 @@ class _RoomsTabState extends State<RoomsTab> {
   List<RoomModel> _rooms = [];
   bool _isLoading = true;
   String _searchQuery = '';
+  StreamSubscription<List<RoomModel>>? _roomsSub;
 
   // Filter state
   String _selectedBuilding = 'Semua';
@@ -28,6 +31,20 @@ class _RoomsTabState extends State<RoomsTab> {
   void initState() {
     super.initState();
     _loadRooms();
+    _roomsSub = SupabaseService.getRoomsRealtimeStream().listen((updated) {
+      if (mounted) {
+        setState(() {
+          _rooms = updated;
+          _isLoading = false;
+        });
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _roomsSub?.cancel();
+    super.dispose();
   }
 
   Future<void> _loadRooms() async {
@@ -232,12 +249,96 @@ class _RoomsTabState extends State<RoomsTab> {
     );
   }
 
+  Future<void> _openRoomForm({RoomModel? existingRoom}) async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => RoomFormScreen(existingRoom: existingRoom),
+      ),
+    );
+    if (saved == true && mounted) {
+      await _loadRooms();
+    }
+  }
+
+  Future<void> _handleStatusChange(RoomModel room, String newStatus) async {
+    try {
+      await SupabaseService.toggleRoomStatus(room.id, newStatus);
+      if (!mounted) return;
+      await _loadRooms();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Status "${room.name}" diubah menjadi $newStatus.'),
+          backgroundColor: AppColors.brandTeal,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Gagal mengubah status: $e'),
+          backgroundColor: AppColors.statusRejected,
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final isAdmin = SupabaseService.currentUser.isAdmin;
+
     return Scaffold(
       backgroundColor: AppColors.background,
       body: Column(
         children: [
+          if (isAdmin)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Master Ruangan (Admin Sarpras)',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                        Text(
+                          'Tambah, edit, & sinkron realtime ke Web',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  ElevatedButton.icon(
+                    onPressed: () => _openRoomForm(),
+                    icon: const Icon(Icons.add_business_rounded, size: 16),
+                    label: const Text(
+                      'Tambah Ruangan',
+                      style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.brandTeal,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 10),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
           // Search & Filter Bar
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
@@ -363,10 +464,10 @@ class _RoomsTabState extends State<RoomsTab> {
                     : RefreshIndicator(
                         onRefresh: _loadRooms,
                         child: ListView.builder(
-                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 110),
+                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                           itemCount: _filteredRooms.length,
                           itemBuilder: (context, index) {
-                            return _buildRoomCard(_filteredRooms[index]);
+                            return _buildRoomCard(_filteredRooms[index], isAdmin);
                           },
                         ),
                       ),
@@ -376,7 +477,7 @@ class _RoomsTabState extends State<RoomsTab> {
     );
   }
 
-  Widget _buildRoomCard(RoomModel room) {
+  Widget _buildRoomCard(RoomModel room, bool isAdmin) {
     final isReady = room.status == 'ACTIVE';
 
     return Container(
@@ -681,6 +782,73 @@ class _RoomsTabState extends State<RoomsTab> {
                     ),
                   ],
                 ),
+                if (isAdmin) ...[
+                  const SizedBox(height: 12),
+                  const Divider(height: 1),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            for (final entry in const [
+                              ('ACTIVE', 'Aktif', AppColors.statusAvailable),
+                              ('MAINTENANCE', 'Perawatan', Colors.orange),
+                              ('INACTIVE', 'Nonaktif', AppColors.statusRejected),
+                            ])
+                              InkWell(
+                                onTap: () => _handleStatusChange(room, entry.$1),
+                                borderRadius: BorderRadius.circular(10),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 9, vertical: 5),
+                                  decoration: BoxDecoration(
+                                    color: room.status == entry.$1
+                                        ? entry.$3
+                                        : AppColors.surfaceVariant,
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: room.status == entry.$1
+                                          ? entry.$3
+                                          : AppColors.border,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    entry.$2,
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: room.status == entry.$1
+                                          ? Colors.white
+                                          : AppColors.textSecondary,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        onPressed: () => _openRoomForm(existingRoom: room),
+                        icon: const Icon(Icons.edit_rounded, size: 14),
+                        label: const Text(
+                          'Edit',
+                          style: TextStyle(
+                              fontSize: 11, fontWeight: FontWeight.w800),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 6),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
               ],
             ),
           ),

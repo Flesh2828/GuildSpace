@@ -14,6 +14,10 @@ class BookingFormScreen extends StatefulWidget {
   final DateTime? initialDate;
   final String? initialStartHour;
   final String? initialEndHour;
+  final String? initialPurpose;
+  final String? initialOrganization;
+  final String? guildId;
+  final String? linkAgendaId;
 
   const BookingFormScreen({
     super.key,
@@ -21,6 +25,10 @@ class BookingFormScreen extends StatefulWidget {
     this.initialDate,
     this.initialStartHour,
     this.initialEndHour,
+    this.initialPurpose,
+    this.initialOrganization,
+    this.guildId,
+    this.linkAgendaId,
   });
 
   @override
@@ -86,8 +94,13 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
     final user = SupabaseService.currentUser;
     _nameController = TextEditingController(text: user.name);
     _organizationController = TextEditingController(
-      text: user.department ?? 'Badan Eksekutif Mahasiswa (BEM)',
+      text: widget.initialOrganization ??
+          user.department ??
+          'Badan Eksekutif Mahasiswa (BEM)',
     );
+    if (widget.initialPurpose != null && widget.initialPurpose!.isNotEmpty) {
+      _purposeController.text = widget.initialPurpose!;
+    }
 
     _selectedDate = widget.initialDate ?? DateTime.now();
 
@@ -361,6 +374,8 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
             ? _notesController.text.trim()
             : null,
         attachmentFileName: attachmentUrl ?? _pickedFile?.name,
+        guildId: widget.guildId,
+        linkAgendaId: widget.linkAgendaId,
         mlPrediction: _mlController.prediction,
       );
 

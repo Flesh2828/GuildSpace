@@ -18,6 +18,8 @@ dependencies:
   qr_flutter: ^4.1.0
   shimmer: ^3.0.0
   cached_network_image: ^3.4.1
+  http: ^1.2.2
+  path_provider: ^2.1.4
 
 dev_dependencies:
   flutter_test:
@@ -26,3 +28,5 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/images/guildspace_logo.png

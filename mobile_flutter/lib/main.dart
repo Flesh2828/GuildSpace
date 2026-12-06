@@ -1,5 +1,8 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'config/supabase_config.dart';
+import 'services/supabase_service.dart';
 import 'theme/app_theme.dart';
 import 'utils/date_formatter.dart';
 import 'screens/login_screen.dart';
@@ -12,11 +15,13 @@ Future<void> main() async {
   // Inisialisasi locale formatting agar tidak terjadi LocaleDataException
   await DateFormatterIndo.ensureInitialized();
 
-  // Inisialisasi Supabase Client
+  // Inisialisasi Supabase Client dengan PKCE flow untuk Google OAuth & deep link callback
   await Supabase.initialize(
-    url: 'https://wmtdckxqsgjmuwvikleb.supabase.co',
-    // ignore: deprecated_member_use
-    anonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6IndtdGRja3hxc2dqbXV3dmlrbGViIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTA2NTk3OTUsImV4cCI6MjEwNjIzNTc5NX0.aZf8-x9znllJy3ONrbECsc1T30NeigcrsT64k8hem5U',
+    url: SupabaseConfig.url,
+    publishableKey: SupabaseConfig.anonKey,
+    authOptions: const FlutterAuthClientOptions(
+      authFlowType: AuthFlowType.pkce,
+    ),
   );
 
   runApp(const GuildSpaceApp());
@@ -28,16 +33,119 @@ class GuildSpaceApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'GuildSpace Mobile',
+      title: 'GuildSpace',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.darkTheme,
-      initialRoute: '/login',
+      home: const AuthGate(),
       routes: {
         '/login': (context) => const LoginScreen(),
         '/main': (context) => const MainNavigationScreen(),
         '/booking': (context) => const BookingFormScreen(),
       },
     );
+  }
+}
+
+/// AuthGate mendengarkan sesi Supabase Auth + deep link callback secara real-time
+class AuthGate extends StatefulWidget {
+  const AuthGate({super.key});
+
+  @override
+  State<AuthGate> createState() => _AuthGateState();
+}
+
+class _AuthGateState extends State<AuthGate> {
+  StreamSubscription<AuthState>? _authSub;
+  bool _isResolving = true;
+  bool _isSignedIn = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _bootstrapSession();
+
+    _authSub = Supabase.instance.client.auth.onAuthStateChange.listen((data) {
+      final event = data.event;
+      final session = data.session;
+
+      if (event == AuthChangeEvent.signedOut || session == null) {
+        if (mounted) {
+          setState(() {
+            _isSignedIn = false;
+            _isResolving = false;
+          });
+        }
+        return;
+      }
+
+      if (event == AuthChangeEvent.signedIn ||
+          event == AuthChangeEvent.tokenRefreshed ||
+          event == AuthChangeEvent.userUpdated ||
+          event == AuthChangeEvent.initialSession) {
+        _resolveProfile();
+      }
+    });
+  }
+
+  Future<void> _bootstrapSession() async {
+    final session = Supabase.instance.client.auth.currentSession;
+    if (session == null) {
+      if (mounted) {
+        setState(() {
+          _isSignedIn = false;
+          _isResolving = false;
+        });
+      }
+      return;
+    }
+    await _resolveProfile();
+  }
+
+  Future<void> _resolveProfile() async {
+    if (mounted) {
+      setState(() => _isResolving = true);
+    }
+    final profile = await SupabaseService.syncCurrentUserFromSession();
+    if (mounted) {
+      setState(() {
+        _isSignedIn = profile != null;
+        _isResolving = false;
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _authSub?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_isResolving) {
+      return const Scaffold(
+        backgroundColor: AppColors.canvasMeshStart,
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CircularProgressIndicator(color: AppColors.brandTeal),
+              SizedBox(height: 16),
+              Text(
+                'Menyelaraskan sesi Google & profil...',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return _isSignedIn ? const MainNavigationScreen() : const LoginScreen();
   }
 }
 

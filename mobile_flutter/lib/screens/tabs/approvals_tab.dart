@@ -60,10 +60,10 @@ class _ApprovalsTabState extends State<ApprovalsTab> {
   }
 
   Future<void> _handleDecision(ReservationModel resv, bool isApprove) async {
-    if (!SupabaseService.currentUser.isAdmin) {
+    if (!SupabaseService.currentUser.isPengelola) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Akses ditolak: Hanya Admin yang berhak menyetujui pengajuan'),
+          content: Text('Akses ditolak: Hanya Dosen / Admin Sarpras yang berhak menyetujui pengajuan'),
           backgroundColor: AppColors.statusRejected,
         ),
       );
@@ -193,7 +193,7 @@ class _ApprovalsTabState extends State<ApprovalsTab> {
                     size: 56, color: AppColors.statusRejected),
                 SizedBox(height: 16),
                 Text(
-                  'Akses Khusus Administrator',
+                  'Akses Khusus Admin Sarpras',
                   style: TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.bold,
@@ -202,7 +202,7 @@ class _ApprovalsTabState extends State<ApprovalsTab> {
                 ),
                 SizedBox(height: 8),
                 Text(
-                  'Halaman persetujuan reservasi hanya dapat diakses oleh akun Admin Pengelola Sarpras.',
+                  'Halaman persetujuan reservasi hanya dapat diakses oleh akun Admin Sarpras.',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 13,
@@ -394,7 +394,7 @@ class _ApprovalsTabState extends State<ApprovalsTab> {
                                         const SizedBox(width: 6),
                                         Expanded(
                                           child: Text(
-                                            'Lampiran: $attachment',
+                                            'Lampiran: ${resv.attachmentDisplayName ?? attachment}',
                                             style: const TextStyle(
                                               fontSize: 11,
                                               fontWeight: FontWeight.bold,

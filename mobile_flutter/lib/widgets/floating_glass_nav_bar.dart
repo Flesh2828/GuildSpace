@@ -22,9 +22,11 @@ class FloatingGlassNavBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(left: 16, right: 16, bottom: 16),
-      child: GlassSurface(
+    return SafeArea(
+      top: false,
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+        child: GlassSurface(
         tier: GlassTier.dock,
         borderRadius: BorderRadius.circular(28),
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
@@ -88,6 +90,7 @@ class FloatingGlassNavBar extends StatelessWidget {
           ],
         ),
       ),
+    ),
     );
   }
 

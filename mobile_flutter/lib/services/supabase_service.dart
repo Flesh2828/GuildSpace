@@ -1,16 +1,30 @@
 import 'dart:async';
+import 'dart:convert';
+import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/room_model.dart';
+import 'oauth_platform_helper.dart';
 import '../models/reservation_model.dart';
 import '../models/user_model.dart';
 import '../models/ml_prediction_model.dart';
+import '../models/guild_model.dart';
+import '../models/academic_schedule_model.dart';
+import '../models/integration_model.dart';
+import '../utils/qr_geofence_helper.dart';
 import 'mock_data.dart';
 
 class SupabaseService {
   static final SupabaseClient client = Supabase.instance.client;
 
-  // Active user session state (supports Supabase Auth + Demo Accounts)
-  static UserModel _currentUser = SeedData.demoUsers[0]; // Default: Mahasiswa
+  // Active user session state (Supabase Auth Google OAuth + Profiles RBAC)
+  static UserModel _currentUser = UserModel(
+    id: '',
+    name: 'Tamu GuildSpace',
+    email: '',
+    role: 'MAHASISWA',
+    authProvider: 'GCP_GOOGLE',
+    ssoVerified: false,
+  );
   static bool _isAuthenticated = false;
   static final StreamController<UserModel> _userStreamController =
       StreamController<UserModel>.broadcast();
@@ -18,14 +32,36 @@ class SupabaseService {
   // In-memory cache synced with Web parity
   static List<RoomModel> _cachedRooms = List.from(SeedData.initialRooms);
   static List<ReservationModel> _cachedReservations = SeedData.getInitialReservations();
+  static List<GuildModel> _cachedGuilds = SeedData.getInitialGuilds();
+  static List<AcademicScheduleBlock> _cachedAcademicBlocks =
+      SeedData.getInitialAcademicBlocks();
+  static List<IntegrationWebhookModel> _cachedIntegrations =
+      SeedData.getInitialIntegrations();
+  static List<ExternalNotificationLogModel> _cachedExternalLogs =
+      SeedData.getInitialExternalLogs();
+  static ReportAutoScheduleModel _reportSchedule = ReportAutoScheduleModel(
+    enabled: true,
+    frequency: 'WEEKLY',
+    format: 'PDF',
+    lastExportedAt: DateTime.now().subtract(const Duration(days: 1)),
+  );
 
   static List<RoomModel> get cachedRooms => _cachedRooms;
   static List<ReservationModel> get cachedReservations => _cachedReservations;
+  static List<GuildModel> get cachedGuilds => _cachedGuilds;
+  static List<AcademicScheduleBlock> get cachedAcademicBlocks => _cachedAcademicBlocks;
+  static List<IntegrationWebhookModel> get cachedIntegrations => _cachedIntegrations;
+  static List<ExternalNotificationLogModel> get cachedExternalLogs => _cachedExternalLogs;
+  static ReportAutoScheduleModel get reportSchedule => _reportSchedule;
 
   static final StreamController<List<RoomModel>> _roomsStreamController =
       StreamController<List<RoomModel>>.broadcast();
   static final StreamController<List<ReservationModel>> _reservationsStreamController =
       StreamController<List<ReservationModel>>.broadcast();
+  static final StreamController<List<GuildModel>> _guildsStreamController =
+      StreamController<List<GuildModel>>.broadcast();
+
+  static Stream<List<GuildModel>> get guildsStream => _guildsStreamController.stream;
 
   // ==========================================
   // AUTHENTICATION & PROFILES
@@ -37,111 +73,99 @@ class SupabaseService {
 
   static void setCurrentUser(UserModel user) {
     _currentUser = user;
+    _isAuthenticated = user.id.isNotEmpty;
     _userStreamController.add(_currentUser);
     _notifyReservationsChanged();
   }
 
-  static Future<UserModel> signIn({
-    required String email,
-    required String password,
-  }) async {
-    final cleanEmail = email.trim().toLowerCase();
+  /// Login nyata menggunakan Google OAuth melalui Supabase Auth
+  /// (Android/iOS deep link, Desktop loopback server, atau Web origin)
+  static Future<bool> signInWithGoogle() async {
+    return signInWithGooglePlatform(client);
+  }
 
-    // 1. Cek Demo Accounts matching Web (Instant Login 0ms!)
-    final demoMatches = SeedData.demoUsers.where(
-      (u) => u.email.toLowerCase() == cleanEmail,
-    );
-
-    if (demoMatches.isNotEmpty) {
-      _currentUser = demoMatches.first;
-      _isAuthenticated = true;
-      _userStreamController.add(_currentUser);
-      return _currentUser;
+  /// Sinkronisasi profil & role dari tabel public.profiles setelah sesi OAuth aktif
+  static Future<UserModel?> syncCurrentUserFromSession() async {
+    final profile = await getCurrentUserProfile();
+    if (profile == null) {
+      _isAuthenticated = false;
+      return null;
     }
-
-    // 2. Akun Custom: Autentikasi Supabase nyata dengan timeout singkat 2 detik
-    try {
-      await client.auth
-          .signInWithPassword(
-            email: email.trim(),
-            password: password.trim(),
-          )
-          .timeout(const Duration(seconds: 2));
-
-      final profile = await getCurrentUserProfile();
-      if (profile != null) {
-        _currentUser = profile;
-        _isAuthenticated = true;
-        _userStreamController.add(_currentUser);
-        return _currentUser;
-      }
-    } catch (_) {
-      // Jika remote Supabase timeout / offline, fallback ke profil lokal
-    }
-
-    final fallbackUser = UserModel(
-      id: 'usr-${DateTime.now().millisecondsSinceEpoch}',
-      name: cleanEmail.split('@').first,
-      email: cleanEmail,
-      role: 'MAHASISWA',
-      department: 'Civitas Akademika Kampus',
-    );
-    _currentUser = fallbackUser;
+    _currentUser = profile;
     _isAuthenticated = true;
     _userStreamController.add(_currentUser);
-    return _currentUser;
+    unawaited(getRooms());
+    unawaited(getAllReservations());
+    unawaited(syncExtrasFromSupabase());
+    return profile;
   }
 
   static Future<void> signOut() async {
     try {
       await client.auth.signOut();
     } catch (_) {}
-    _currentUser = SeedData.demoUsers[0];
+    _currentUser = UserModel(
+      id: '',
+      name: 'Tamu GuildSpace',
+      email: '',
+      role: 'MAHASISWA',
+      authProvider: 'GCP_GOOGLE',
+      ssoVerified: false,
+    );
     _isAuthenticated = false;
     _userStreamController.add(_currentUser);
   }
 
   static Future<UserModel?> getCurrentUserProfile() async {
     final sbUser = client.auth.currentUser;
-    if (sbUser == null) return _currentUser;
+    if (sbUser == null) {
+      _isAuthenticated = false;
+      return null;
+    }
 
-    // Jika email terdaftar sebagai akun demo, gunakan profil demo dengan role yang tepat
-    final cleanEmail = sbUser.email?.toLowerCase().trim();
-    if (cleanEmail != null) {
-      final demoMatches = SeedData.demoUsers.where(
-        (u) => u.email.toLowerCase() == cleanEmail,
-      );
-      if (demoMatches.isNotEmpty) {
-        _currentUser = demoMatches.first;
-        return _currentUser;
+    // Retry singkat bila trigger handle_new_user baru selesai insert saat login Google pertama
+    for (int attempt = 0; attempt < 3; attempt++) {
+      try {
+        final res = await client
+            .from('profiles')
+            .select()
+            .eq('id', sbUser.id)
+            .maybeSingle()
+            .timeout(const Duration(seconds: 3));
+
+        if (res != null) {
+          final profile = UserModel.fromJson(res);
+          _currentUser = profile;
+          _isAuthenticated = true;
+          return profile;
+        }
+      } catch (_) {}
+
+      if (attempt < 2) {
+        await Future.delayed(const Duration(milliseconds: 350));
       }
     }
 
-    try {
-      final res = await client
-          .from('profiles')
-          .select()
-          .eq('id', sbUser.id)
-          .maybeSingle()
-          .timeout(const Duration(seconds: 2));
-
-      if (res != null) {
-        final profile = UserModel.fromJson(res);
-        _currentUser = profile;
-        return profile;
-      }
-    } catch (_) {}
-
-    final metaName = sbUser.userMetadata?['name'] as String?;
-    final metaRole = sbUser.userMetadata?['role'] as String?;
+    final meta = sbUser.userMetadata ?? <String, dynamic>{};
+    final metaName = (meta['full_name'] as String?) ??
+        (meta['name'] as String?) ??
+        sbUser.email?.split('@').first ??
+        'Pengguna GuildSpace';
+    final metaAvatar =
+        (meta['avatar_url'] as String?) ?? (meta['picture'] as String?);
 
     final fallback = UserModel(
       id: sbUser.id,
-      name: metaName ?? sbUser.email?.split('@').first ?? 'Pengguna',
+      name: metaName,
       email: sbUser.email ?? '',
-      role: (metaRole ?? 'MAHASISWA').toUpperCase(),
+      role: 'MAHASISWA',
+      department: 'Civitas Akademika Terverifikasi Google',
+      avatarUrl: metaAvatar,
+      authProvider: 'GCP_GOOGLE',
+      ssoVerified: true,
     );
     _currentUser = fallback;
+    _isAuthenticated = true;
     return fallback;
   }
 
@@ -193,6 +217,17 @@ class SupabaseService {
             table: 'reservations',
             callback: (payload) {
               getAllReservations();
+            },
+          )
+          .subscribe();
+      client
+          .channel('public:rooms')
+          .onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'rooms',
+            callback: (payload) {
+              getRooms();
             },
           )
           .subscribe();
@@ -311,11 +346,25 @@ class SupabaseService {
     String? additionalFacilities,
     String? notes,
     String? attachmentFileName,
+    String? guildId,
+    String? linkAgendaId,
     MlPredictionBundle? mlPrediction,
   }) async {
-    // 1. Cek bentrok jadwal lokal/server
+    // 1a. Cek bentrok jadwal kuliah reguler / Sarpras tersinkronisasi
+    final academicClash = _cachedAcademicBlocks.where(
+      (b) => b.roomId == roomId && b.overlaps(startTime, endTime),
+    );
+    if (academicClash.isNotEmpty) {
+      throw Exception(
+        'Jadwal bentrok dengan jadwal akademik/Sarpras: "${academicClash.first.reason}".',
+      );
+    }
+
+    // 1b. Cek bentrok jadwal lokal/server
     final conflict = _cachedReservations.any((r) {
-      if (r.roomId != roomId || r.status != 'APPROVED') return false;
+      if (r.roomId != roomId || (r.status != 'APPROVED' && r.status != 'IN_USE')) {
+        return false;
+      }
       return startTime.isBefore(r.endTime) && endTime.isAfter(r.startTime);
     });
 
@@ -347,6 +396,7 @@ class SupabaseService {
       status: 'PENDING',
       createdAt: DateTime.now(),
       room: targetRoom,
+      guildId: guildId,
       autoCategory: mlPrediction?.naiveBayes.predictedCategory,
       isSpam: mlPrediction?.naiveBayes.isSpam,
       noShowRiskScore: mlPrediction?.logisticRegression.noShowProbability,
@@ -366,7 +416,16 @@ class SupabaseService {
 
     // 2. Simpan ke local cache
     _cachedReservations.insert(0, newReservation);
+    if (guildId != null && linkAgendaId != null) {
+      linkAgendaReservation(guildId, linkAgendaId, newId, roomId);
+    }
     _notifyReservationsChanged();
+    dispatchExternalNotification(
+      eventType: 'BOOKING_CREATED',
+      title: 'Pengajuan Baru $newId',
+      message:
+          '${_currentUser.name} ($organization) mengajukan ${targetRoom.name} untuk "$purpose".',
+    );
 
     // 3. Sync ke Supabase Database secara aman
     try {
@@ -416,10 +475,11 @@ class SupabaseService {
     return newReservation;
   }
 
-  /// Persetujuan Reservasi (Hanya Admin)
+  /// Persetujuan Reservasi (Khusus Admin Sarpras)
   static Future<void> approveReservation(String id, {String? reason}) async {
     if (!_currentUser.isAdmin) {
-      throw Exception('Hanya Administrator yang berwenang menyetujui reservasi.');
+      throw Exception(
+          'Hanya Admin Sarpras yang berwenang menyetujui reservasi.');
     }
 
     final index = _cachedReservations.indexWhere((r) => r.id == id);
@@ -450,6 +510,12 @@ class SupabaseService {
         mlInferredAt: old.mlInferredAt,
       );
       _notifyReservationsChanged();
+      dispatchExternalNotification(
+        eventType: 'BOOKING_APPROVED',
+        title: 'Reservasi $id Disetujui',
+        message:
+            'Ruangan ${old.roomDisplayName} untuk "${old.purpose}" resmi disetujui. Wajib QR Check-In < 15 menit.',
+      );
     }
 
     try {
@@ -460,10 +526,11 @@ class SupabaseService {
     } catch (_) {}
   }
 
-  /// Penolakan Reservasi (Hanya Admin)
+  /// Penolakan Reservasi (Khusus Admin Sarpras)
   static Future<void> rejectReservation(String id, {required String reason}) async {
     if (!_currentUser.isAdmin) {
-      throw Exception('Hanya Administrator yang berwenang menolak reservasi.');
+      throw Exception(
+          'Hanya Admin Sarpras yang berwenang menolak reservasi.');
     }
 
     final index = _cachedReservations.indexWhere((r) => r.id == id);
@@ -494,6 +561,11 @@ class SupabaseService {
         mlInferredAt: old.mlInferredAt,
       );
       _notifyReservationsChanged();
+      dispatchExternalNotification(
+        eventType: 'BOOKING_REJECTED',
+        title: 'Reservasi $id Ditolak',
+        message: 'Pengajuan ${old.roomDisplayName} ditolak Admin. Alasan: $reason',
+      );
     }
 
     try {
@@ -544,6 +616,68 @@ class SupabaseService {
     } catch (_) {}
   }
 
+  /// Smart Check-In Presensi Fisik (< 15 menit) dengan Dynamic QR & Geofencing
+  static Future<GeofenceCheckResult> checkInWithGeofenceAndQr({
+    required String reservationId,
+    required String dynamicQrToken,
+    required double userLat,
+    required double userLng,
+  }) async {
+    final index = _cachedReservations.indexWhere((r) => r.id == reservationId);
+    if (index == -1) {
+      throw Exception('Reservasi tidak ditemukan.');
+    }
+    final old = _cachedReservations[index];
+
+    if (!QrGeofenceHelper.verifyDynamicToken(old, dynamicQrToken)) {
+      throw Exception(
+        'Token QR dinamis tidak valid atau sudah kedaluwarsa (anti-screenshot).',
+      );
+    }
+
+    final room = old.room ??
+        _cachedRooms.firstWhere(
+          (rm) => rm.id == old.roomId,
+          orElse: () => _cachedRooms.first,
+        );
+    final geo = QrGeofenceHelper.validateGeofence(
+      userLat: userLat,
+      userLng: userLng,
+      room: room,
+    );
+
+    if (!geo.valid) {
+      throw Exception(geo.message);
+    }
+
+    _cachedReservations[index] = old.copyWith(
+      status: 'IN_USE',
+      checkedInAt: DateTime.now(),
+      checkInDistanceMeters: geo.distanceMeters,
+      dynamicQrToken: dynamicQrToken,
+      notes: old.notes != null
+          ? '${old.notes} [QR Dinamis + Geofencing ${geo.distanceMeters}m Terverifikasi]'
+          : '[QR Dinamis + Geofencing ${geo.distanceMeters}m Terverifikasi]',
+    );
+    _notifyReservationsChanged();
+
+    dispatchExternalNotification(
+      eventType: 'CHECK_IN',
+      title: 'QR Check-In Berhasil ($reservationId)',
+      message:
+          '${_currentUser.name} berhasil presensi di ${room.name} (radius ${geo.distanceMeters}m terverifikasi).',
+    );
+
+    try {
+      await client
+          .from('reservations')
+          .update({'status': 'IN_USE'})
+          .eq('id', reservationId);
+    } catch (_) {}
+
+    return geo;
+  }
+
   /// Smart Check-In Presensi Fisik (< 15 menit)
   /// Mengubah status menjadi 'IN_USE' (Aktif Digunakan)
   static Future<void> checkInReservation(String id) async {
@@ -552,6 +686,7 @@ class SupabaseService {
       final old = _cachedReservations[index];
       _cachedReservations[index] = old.copyWith(
         status: 'IN_USE',
+        checkedInAt: DateTime.now(),
         notes: old.notes != null
             ? '${old.notes} [Presensi Terverifikasi via Smart QR]'
             : '[Presensi Terverifikasi via Smart QR]',
@@ -575,9 +710,16 @@ class SupabaseService {
       final old = _cachedReservations[index];
       _cachedReservations[index] = old.copyWith(
         status: 'CANCELLED_GHOST',
-        notes: '[Dibatalkan: Ghost-Booking Terdeteksi - Melebihi countdown 15 menit presensi]',
+        autoReleasedAt: DateTime.now(),
+        notes: '[Auto-Release 15m: Ghost-Booking Terdeteksi - Slot dilepas untuk komunitas lain]',
       );
       _notifyReservationsChanged();
+      dispatchExternalNotification(
+        eventType: 'AUTO_RELEASE',
+        title: 'Auto-Release Ghost Booking ($id)',
+        message:
+            'Ruangan ${old.roomDisplayName} dilepas otomatis karena tidak ada QR Check-In dalam 15 menit.',
+      );
     }
 
     try {
@@ -586,6 +728,545 @@ class SupabaseService {
           .update({'status': 'CANCELLED_GHOST'})
           .eq('id', id);
     } catch (_) {}
+  }
+
+  static Future<int> runAutoReleaseSweep({DateTime? now}) async {
+    final expired = _cachedReservations
+        .where((r) => QrGeofenceHelper.isEligibleForAutoRelease(r, now: now))
+        .toList();
+    for (final r in expired) {
+      await expireGhostBooking(r.id);
+    }
+    return expired.length;
+  }
+
+  // ==========================================
+  // 1. GUILD HUB (KOMUNITAS, ANGGOTA & AGENDA)
+  // ==========================================
+
+  static GuildModel createGuild({
+    required String name,
+    required String category,
+    required String description,
+    String? discordWebhookUrl,
+    String? whatsappGroupId,
+  }) {
+    final cleanName = name.trim();
+    final id = 'guild-${DateTime.now().millisecondsSinceEpoch}';
+    final prefix = cleanName
+        .replaceAll(RegExp(r'[^A-Za-z0-9]'), '')
+        .toUpperCase()
+        .padRight(4, 'X')
+        .substring(0, 4);
+    final code = '$prefix-${DateTime.now().millisecond.toString().padLeft(3, '0')}';
+
+    final guild = GuildModel(
+      id: id,
+      name: cleanName,
+      category: category,
+      description: description.trim(),
+      inviteCode: code,
+      discordWebhookUrl: discordWebhookUrl?.trim(),
+      whatsappGroupId: whatsappGroupId?.trim(),
+      createdBy: _currentUser.id,
+      createdAt: DateTime.now(),
+      members: [
+        GuildMemberModel(
+          id: 'gm-${DateTime.now().millisecondsSinceEpoch}',
+          guildId: id,
+          userId: _currentUser.id,
+          userName: _currentUser.name,
+          userEmail: _currentUser.email,
+          role: 'LEADER',
+          joinedAt: DateTime.now(),
+        ),
+      ],
+      agendas: [],
+    );
+
+    _cachedGuilds = [guild, ..._cachedGuilds];
+    _guildsStreamController.add(List.from(_cachedGuilds));
+    return guild;
+  }
+
+  static GuildModel joinGuild(String guildIdOrCode) {
+    final key = guildIdOrCode.trim().toLowerCase();
+    final idx = _cachedGuilds.indexWhere(
+      (g) => g.id.toLowerCase() == key || g.inviteCode.toLowerCase() == key,
+    );
+    if (idx == -1) {
+      throw Exception('Guild atau kode undangan tidak ditemukan.');
+    }
+
+    final target = _cachedGuilds[idx];
+    if (target.members.any((m) => m.userId == _currentUser.id)) {
+      throw Exception('Anda sudah bergabung di ${target.name}.');
+    }
+
+    final updated = target.copyWith(
+      members: [
+        ...target.members,
+        GuildMemberModel(
+          id: 'gm-${DateTime.now().millisecondsSinceEpoch}',
+          guildId: target.id,
+          userId: _currentUser.id,
+          userName: _currentUser.name,
+          userEmail: _currentUser.email,
+          role: 'MEMBER',
+          joinedAt: DateTime.now(),
+        ),
+      ],
+    );
+    _cachedGuilds[idx] = updated;
+    _guildsStreamController.add(List.from(_cachedGuilds));
+    return updated;
+  }
+
+  static void updateGuildMemberRole(String guildId, String userId, String newRole) {
+    final idx = _cachedGuilds.indexWhere((g) => g.id == guildId);
+    if (idx == -1) return;
+    final updatedMembers = _cachedGuilds[idx].members.map((m) {
+      return m.userId == userId ? m.copyWith(role: newRole) : m;
+    }).toList();
+    _cachedGuilds[idx] = _cachedGuilds[idx].copyWith(members: updatedMembers);
+    _guildsStreamController.add(List.from(_cachedGuilds));
+  }
+
+  static GuildAgendaModel addGuildAgenda({
+    required String guildId,
+    required String title,
+    required String description,
+    required DateTime startTime,
+    required DateTime endTime,
+    bool notifyExternal = true,
+  }) {
+    final idx = _cachedGuilds.indexWhere((g) => g.id == guildId);
+    if (idx == -1) throw Exception('Guild tidak ditemukan.');
+    final agenda = GuildAgendaModel(
+      id: 'ag-${DateTime.now().millisecondsSinceEpoch}',
+      guildId: guildId,
+      title: title.trim(),
+      description: description.trim(),
+      startTime: startTime,
+      endTime: endTime,
+      notifyExternal: notifyExternal,
+      createdBy: _currentUser.id,
+      createdAt: DateTime.now(),
+    );
+    _cachedGuilds[idx] = _cachedGuilds[idx].copyWith(
+      agendas: [agenda, ..._cachedGuilds[idx].agendas],
+    );
+    _guildsStreamController.add(List.from(_cachedGuilds));
+
+    if (notifyExternal) {
+      dispatchExternalNotification(
+        eventType: 'GUILD_AGENDA',
+        title: 'Agenda Guild: ${_cachedGuilds[idx].name}',
+        message: '📅 ${agenda.title}\n📝 ${agenda.description}',
+      );
+    }
+    return agenda;
+  }
+
+  static void linkAgendaReservation(
+    String guildId,
+    String agendaId,
+    String reservationId,
+    String roomId,
+  ) {
+    final idx = _cachedGuilds.indexWhere((g) => g.id == guildId);
+    if (idx == -1) return;
+    final updatedAgendas = _cachedGuilds[idx].agendas.map((a) {
+      return a.id == agendaId
+          ? a.copyWith(reservationId: reservationId, roomId: roomId)
+          : a;
+    }).toList();
+    _cachedGuilds[idx] = _cachedGuilds[idx].copyWith(agendas: updatedAgendas);
+    _guildsStreamController.add(List.from(_cachedGuilds));
+  }
+
+  // ==========================================
+  // 4. SINKRONISASI JADWAL AKADEMIK / SARPRAS
+  // ==========================================
+
+  static int syncAcademicSchedulesFromSiakad() {
+    final now = DateTime.now();
+    final incoming = [
+      AcademicScheduleBlock(
+        id: 'acad-sync-tmr-1',
+        roomId: 'room-smart-class',
+        startTime: DateTime(now.year, now.month, now.day + 1, 10, 0),
+        endTime: DateTime(now.year, now.month, now.day + 1, 12, 0),
+        reason: 'Kuliah Reguler: IF205 - Rekayasa Perangkat Lunak',
+        source: 'ACADEMIC_SYNC',
+        courseCode: 'IF205',
+        courseName: 'Rekayasa Perangkat Lunak',
+        lecturer: 'Sarah Wijaya, S.Kom',
+        semester: 'Ganjil 2026/2027',
+        syncedAt: now,
+      ),
+      AcademicScheduleBlock(
+        id: 'acad-sync-tmr-2',
+        roomId: 'room-auditorium',
+        startTime: DateTime(now.year, now.month, now.day + 2, 9, 0),
+        endTime: DateTime(now.year, now.month, now.day + 2, 11, 30),
+        reason: 'Kuliah Umum Wajib Fakultas & Pengarahan Akademik',
+        source: 'ACADEMIC_SYNC',
+        courseCode: 'UNV100',
+        courseName: 'Kuliah Umum Fakultas',
+        lecturer: 'Wakil Dekan Bidang Akademik',
+        semester: 'Ganjil 2026/2027',
+        syncedAt: now,
+      ),
+    ];
+
+    final map = <String, AcademicScheduleBlock>{
+      for (final b in _cachedAcademicBlocks) b.id: b,
+    };
+    for (final b in incoming) {
+      map[b.id] = b;
+    }
+    _cachedAcademicBlocks = map.values.toList()
+      ..sort((a, b) => a.startTime.compareTo(b.startTime));
+
+    unawaited(_upsertAcademicBlocksRemote(incoming));
+
+    unawaited(dispatchExternalNotification(
+      eventType: 'ACADEMIC_SYNC',
+      title: 'Sinkronisasi SIAKAD/Sarpras Selesai',
+      message:
+          '${_cachedAcademicBlocks.length} slot kuliah reguler kini aktif mengunci ruangan dari bentrok.',
+    ));
+    return incoming.length;
+  }
+
+  static Future<void> _upsertAcademicBlocksRemote(
+      List<AcademicScheduleBlock> blocks) async {
+    if (blocks.isEmpty) return;
+    try {
+      await client.from('academic_schedules').upsert(
+            blocks
+                .map((b) => {
+                      'id': b.id,
+                      'room_id': b.roomId,
+                      'start_time': b.startTime.toIso8601String(),
+                      'end_time': b.endTime.toIso8601String(),
+                      'reason': b.reason,
+                      'source': b.source,
+                      'course_code': b.courseCode,
+                      'course_name': b.courseName,
+                      'lecturer': b.lecturer,
+                      'semester': b.semester,
+                      'synced_at': b.syncedAt.toIso8601String(),
+                    })
+                .toList(),
+          );
+    } catch (_) {}
+  }
+
+  static void addAcademicBlock(AcademicScheduleBlock block) {
+    _cachedAcademicBlocks = [block, ..._cachedAcademicBlocks];
+    unawaited(_upsertAcademicBlocksRemote([block]));
+  }
+
+  static void removeAcademicBlock(String id) {
+    _cachedAcademicBlocks = _cachedAcademicBlocks.where((b) => b.id != id).toList();
+    unawaited(() async {
+      try {
+        await client.from('academic_schedules').delete().eq('id', id);
+      } catch (_) {}
+    }());
+  }
+
+  /// Tarik data sinkronisasi tambahan (Bot Integrations, Logs, SIAKAD) dari Supabase
+  static Future<void> syncExtrasFromSupabase() async {
+    try {
+      final intRows = await client.from('bot_integrations').select();
+      if (intRows.isNotEmpty) {
+        final discordInts = intRows
+            .map((r) => IntegrationWebhookModel.fromJson(
+                Map<String, dynamic>.from(r)))
+            .where((c) => c.channel.toUpperCase() == 'DISCORD')
+            .toList();
+        if (discordInts.isNotEmpty) {
+          _cachedIntegrations = discordInts;
+        }
+      }
+    } catch (_) {}
+
+    try {
+      final logRows = await client
+          .from('external_notification_logs')
+          .select()
+          .order('created_at', ascending: false)
+          .limit(60);
+      if (logRows.isNotEmpty) {
+        final discordLogs = logRows
+            .map((r) => ExternalNotificationLogModel.fromJson(
+                Map<String, dynamic>.from(r)))
+            .where((l) => l.channel.toUpperCase() == 'DISCORD')
+            .toList();
+        if (discordLogs.isNotEmpty) {
+          _cachedExternalLogs = discordLogs;
+        }
+      }
+    } catch (_) {}
+
+    try {
+      final acadRows = await client
+          .from('academic_schedules')
+          .select()
+          .order('start_time', ascending: true);
+      if (acadRows.isNotEmpty) {
+        _cachedAcademicBlocks = acadRows.map((r) {
+          final m = Map<String, dynamic>.from(r);
+          return AcademicScheduleBlock(
+            id: m['id']?.toString() ?? '',
+            roomId: m['room_id']?.toString() ?? '',
+            startTime: DateTime.tryParse(m['start_time']?.toString() ?? '') ??
+                DateTime.now(),
+            endTime: DateTime.tryParse(m['end_time']?.toString() ?? '') ??
+                DateTime.now().add(const Duration(hours: 2)),
+            reason: m['reason']?.toString() ?? '',
+            source: m['source']?.toString() ?? 'ACADEMIC_SYNC',
+            courseCode: m['course_code']?.toString(),
+            courseName: m['course_name']?.toString(),
+            lecturer: m['lecturer']?.toString(),
+            semester: m['semester']?.toString(),
+            syncedAt: DateTime.tryParse(m['synced_at']?.toString() ?? '') ??
+                DateTime.now(),
+          );
+        }).toList();
+      }
+    } catch (_) {}
+  }
+
+  // ==========================================
+  // 5. INTEGRASI BOT WHATSAPP (WAHA) & DISCORD
+  // ==========================================
+
+  static void saveIntegration(IntegrationWebhookModel updated) {
+    final stamped = updated.copyWith(updatedAt: DateTime.now());
+    final idx = _cachedIntegrations.indexWhere((i) => i.id == stamped.id);
+    if (idx >= 0) {
+      _cachedIntegrations[idx] = stamped;
+    } else {
+      _cachedIntegrations = [stamped, ..._cachedIntegrations];
+    }
+
+    unawaited(() async {
+      try {
+        await client.from('bot_integrations').upsert(stamped.toJson());
+      } catch (_) {}
+    }());
+  }
+
+  static String _normalizeWahaChatId(String rawTarget) {
+    final trimmed = rawTarget.trim();
+    if (trimmed.isEmpty) return '';
+    if (trimmed.contains('@')) return trimmed;
+    final digits = trimmed.replaceAll(RegExp(r'\D'), '');
+    if (digits.isEmpty) return trimmed;
+    if (digits.startsWith('0')) return '62${digits.substring(1)}@c.us';
+    return '$digits@c.us';
+  }
+
+  static String _resolveWahaEndpoint(String webhookUrl) {
+    final clean = webhookUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    if (RegExp(r'/api/sendText$', caseSensitive: false).hasMatch(clean) ||
+        RegExp(r'/api/send', caseSensitive: false).hasMatch(clean)) {
+      return clean;
+    }
+    return '$clean/api/sendText';
+  }
+
+  static Future<({String status, String? note})> dispatchExternalNotification({
+    required String eventType,
+    required String title,
+    required String message,
+    String? channelFilter,
+    bool forceTest = false,
+    IntegrationWebhookModel? overrideConfig,
+  }) async {
+    final List<IntegrationWebhookModel> active = overrideConfig != null
+        ? [overrideConfig]
+        : _cachedIntegrations.where((cfg) {
+            if (cfg.channel.toUpperCase() != 'DISCORD') return false;
+            if (!forceTest && !cfg.enabled) return false;
+            if (channelFilter != null && cfg.channel != channelFilter) {
+              return false;
+            }
+            if (forceTest) return true;
+            return cfg.events.contains(eventType);
+          }).toList();
+
+    String lastStatus = 'SIMULATED';
+    String? lastNote;
+
+    for (final cfg in active) {
+      final webhookUrl = cfg.webhookUrl.trim();
+      final preview = cfg.channel == 'DISCORD'
+          ? '[Discord Embed -> ${cfg.targetGroup}] **$title**\n$message'
+          : '[WhatsApp Bot -> ${cfg.targetGroup}] *$title*\n$message';
+
+      String status = 'SIMULATED';
+      String? note;
+
+      final isDemoUrl = webhookUrl.isEmpty ||
+          webhookUrl.contains('sandbox-demo') ||
+          webhookUrl.contains('demo-gateway') ||
+          webhookUrl.contains('example.com');
+
+      if (isDemoUrl) {
+        status = 'SIMULATED';
+        note =
+            'Mode SIMULASI (ganti Webhook URL demo dengan URL asli Discord/WAHA untuk kirim live).';
+      } else if (cfg.channel == 'DISCORD') {
+        final isDiscordUrl = RegExp(
+                r'^https://(discord\.com|discordapp\.com)/api/webhooks/')
+            .hasMatch(webhookUrl);
+        if (!isDiscordUrl) {
+          status = 'FAILED';
+          note =
+              'URL Discord Webhook tidak valid. Harus diawali https://discord.com/api/webhooks/...';
+        } else {
+          try {
+            final res = await http
+                .post(
+                  Uri.parse(webhookUrl),
+                  headers: {'Content-Type': 'application/json'},
+                  body: jsonEncode({
+                    'username': 'GuildSpace Campus Bot',
+                    'embeds': [
+                      {
+                        'title': title,
+                        'description': message,
+                        'color': 0x0d9488,
+                        'footer': {'text': 'GuildSpace • $eventType'},
+                        'timestamp': DateTime.now().toUtc().toIso8601String(),
+                      }
+                    ],
+                  }),
+                )
+                .timeout(const Duration(seconds: 12));
+
+            if (res.statusCode >= 200 && res.statusCode < 300) {
+              status = 'SENT';
+              note = 'Berhasil terkirim LIVE ke channel Discord!';
+            } else {
+              status = 'FAILED';
+              note = 'Discord menolak webhook (HTTP ${res.statusCode}).';
+            }
+          } catch (e) {
+            status = 'FAILED';
+            note = 'Gagal menghubungi Discord: $e';
+          }
+        }
+      } else {
+        // WHATSAPP (WAHA / Gateway HTTP)
+        if (!RegExp(r'^https?://.+').hasMatch(webhookUrl)) {
+          status = 'FAILED';
+          note = 'URL Gateway WA harus diawali http:// atau https://';
+        } else {
+          final formattedText =
+              '*$title*\n$message\n\n_Dikirim otomatis oleh GuildSpace Bot_';
+          final isWaha = RegExp(r'/api/sendText', caseSensitive: false)
+                  .hasMatch(webhookUrl) ||
+              RegExp(r'localhost|127\.0\.0\.1|10\.0\.2\.2|waha',
+                      caseSensitive: false)
+                  .hasMatch(webhookUrl) ||
+              cfg.wahaSession.trim().isNotEmpty;
+
+          final endpoint =
+              isWaha ? _resolveWahaEndpoint(webhookUrl) : webhookUrl;
+          final headers = <String, String>{
+            'Content-Type': 'application/json',
+          };
+          final key = (cfg.apiKey ?? '').trim();
+          if (key.isNotEmpty) {
+            if (isWaha) {
+              headers['X-Api-Key'] = key;
+            } else {
+              headers['Authorization'] = key;
+            }
+          }
+
+          final payload = isWaha
+              ? {
+                  'session': cfg.wahaSession.trim().isNotEmpty
+                      ? cfg.wahaSession.trim()
+                      : 'default',
+                  'chatId': _normalizeWahaChatId(cfg.targetGroup),
+                  'text': formattedText,
+                }
+              : {
+                  'to': cfg.targetGroup,
+                  'target': cfg.targetGroup,
+                  'event': eventType,
+                  'text': formattedText,
+                  'message': formattedText,
+                };
+
+          try {
+            final res = await http
+                .post(
+                  Uri.parse(endpoint),
+                  headers: headers,
+                  body: jsonEncode(payload),
+                )
+                .timeout(const Duration(seconds: 12));
+
+            if (res.statusCode >= 200 && res.statusCode < 300) {
+              status = 'SENT';
+              note = isWaha
+                  ? 'Berhasil terkirim LIVE via WAHA (session: ${cfg.wahaSession})!'
+                  : 'Berhasil terkirim LIVE ke WhatsApp Gateway!';
+            } else {
+              status = 'FAILED';
+              note = 'Gateway WA mengembalikan HTTP ${res.statusCode}.';
+            }
+          } catch (e) {
+            status = 'FAILED';
+            note =
+                'Gagal terhubung ke WAHA/Gateway ($e). Catatan: di HP Android, ganti localhost dengan IP laptop/VPS kamu.';
+          }
+        }
+      }
+
+      lastStatus = status;
+      lastNote = note;
+
+      final logEntry = ExternalNotificationLogModel(
+        id: 'ext-${DateTime.now().millisecondsSinceEpoch}-${cfg.channel}',
+        channel: cfg.channel,
+        eventType: eventType,
+        recipient: cfg.targetGroup,
+        title: title,
+        payloadPreview:
+            status == 'FAILED' ? '$preview\n\n[Error] $note' : preview,
+        status: status,
+        createdAt: DateTime.now(),
+      );
+
+      _cachedExternalLogs = [logEntry, ..._cachedExternalLogs];
+      unawaited(() async {
+        try {
+          await client
+              .from('external_notification_logs')
+              .upsert(logEntry.toJson());
+        } catch (_) {}
+      }());
+    }
+
+    return (status: lastStatus, note: lastNote);
+  }
+
+  // ==========================================
+  // 6. REPORT AUTO SCHEDULE
+  // ==========================================
+
+  static void saveReportSchedule(ReportAutoScheduleModel schedule) {
+    _reportSchedule = schedule;
   }
 
   // ==========================================
@@ -600,6 +1281,113 @@ class SupabaseService {
 
   static List<int>? getAttachmentBytes(String identifier) {
     return _attachmentBytesCache[identifier];
+  }
+
+  static Future<String?> uploadRoomImage({
+    required String fileName,
+    required List<int> fileBytes,
+  }) async {
+    final safeName = fileName.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+    final storagePath = 'rooms/${DateTime.now().millisecondsSinceEpoch}_$safeName';
+
+    for (final bucket in const ['room-images', 'booking-documents']) {
+      try {
+        await client.storage.from(bucket).uploadBinary(
+              storagePath,
+              fileBytes as dynamic,
+              fileOptions: const FileOptions(upsert: true),
+            );
+        final publicUrl = client.storage.from(bucket).getPublicUrl(storagePath);
+        if (publicUrl.isNotEmpty) {
+          return publicUrl;
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  /// Tambah / Perbarui Ruangan (Khusus Admin Sarpras)
+  static Future<void> saveRoom(
+    RoomModel room, {
+    String roomType = 'KELAS',
+    double baseKwhPerHour = 1.5,
+  }) async {
+    if (!_currentUser.isAdmin) {
+      throw Exception('Hanya Admin Sarpras yang berwenang mengelola ruangan.');
+    }
+
+    final idx = _cachedRooms.indexWhere((r) => r.id == room.id);
+    if (idx >= 0) {
+      _cachedRooms[idx] = room;
+    } else {
+      _cachedRooms = [room, ..._cachedRooms];
+    }
+    _roomsStreamController.add(List.from(_cachedRooms));
+
+    final basePayload = {
+      'id': room.id,
+      'name': room.name,
+      'building': room.building,
+      'floor': room.floor,
+      'capacity': room.capacity,
+      'facilities': room.facilities,
+      'status': room.status,
+      'opening_hour': room.openingHour,
+      'closing_hour': room.closingHour,
+      'image_url': room.imageUrl,
+      'description': room.description,
+    };
+
+    try {
+      await client.from('rooms').upsert({
+        ...basePayload,
+        'room_type': roomType,
+        'base_kwh_per_hour': baseKwhPerHour,
+      });
+    } catch (_) {
+      try {
+        await client.from('rooms').upsert(basePayload);
+      } catch (_) {}
+    }
+
+    unawaited(getRooms());
+  }
+
+  /// Ubah Status Ruangan (ACTIVE / MAINTENANCE / INACTIVE) - Khusus Admin
+  static Future<void> toggleRoomStatus(String roomId, String newStatus) async {
+    if (!_currentUser.isAdmin) {
+      throw Exception(
+          'Hanya Admin Sarpras yang berwenang mengubah status ruangan.');
+    }
+
+    final idx = _cachedRooms.indexWhere((r) => r.id == roomId);
+    if (idx >= 0) {
+      final old = _cachedRooms[idx];
+      _cachedRooms[idx] = RoomModel(
+        id: old.id,
+        name: old.name,
+        building: old.building,
+        floor: old.floor,
+        capacity: old.capacity,
+        facilities: old.facilities,
+        status: newStatus,
+        openingHour: old.openingHour,
+        closingHour: old.closingHour,
+        imageUrl: old.imageUrl,
+        description: old.description,
+        latitude: old.latitude,
+        longitude: old.longitude,
+        geofenceRadiusMeters: old.geofenceRadiusMeters,
+      );
+      _roomsStreamController.add(List.from(_cachedRooms));
+    }
+
+    try {
+      await client
+          .from('rooms')
+          .update({'status': newStatus}).eq('id', roomId);
+      unawaited(getRooms());
+    } catch (_) {}
   }
 
   static Future<String?> uploadBookingDocument({

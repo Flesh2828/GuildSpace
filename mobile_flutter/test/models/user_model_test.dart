@@ -39,6 +39,40 @@ void main() {
       expect(minimal.name, equals('Pengguna'));
       expect(minimal.email, isEmpty);
       expect(minimal.role, equals('MAHASISWA'));
+      expect(minimal.isPengelola, isFalse);
+    });
+
+    test('maps Supabase profiles full_name and lowercase roles for RBAC', () {
+      final admin = UserModel.fromJson({
+        'id': 'sb-admin-1',
+        'full_name': 'Penguji Sarpras',
+        'email': 'admin.penguji@gmail.com',
+        'role': 'admin',
+      });
+      expect(admin.name, equals('Penguji Sarpras'));
+      expect(admin.role, equals('ADMIN'));
+      expect(admin.isAdmin, isTrue);
+      expect(admin.isPengelola, isTrue);
+
+      final dosen = UserModel.fromJson({
+        'id': 'sb-dosen-1',
+        'full_name': 'Dr. Maya',
+        'email': 'maya@uii.ac.id',
+        'role': 'dosen',
+      });
+      expect(dosen.role, equals('DOSEN'));
+      expect(dosen.isAdmin, isFalse);
+      expect(dosen.isDosen, isTrue);
+      expect(dosen.isPengelola, isTrue);
+
+      final mhs = UserModel.fromJson({
+        'id': 'sb-mhs-1',
+        'full_name': 'Mahasiswa UII',
+        'email': '25523049@students.uii.ac.id',
+        'role': 'mahasiswa',
+      });
+      expect(mhs.role, equals('MAHASISWA'));
+      expect(mhs.isPengelola, isFalse);
     });
   });
 }

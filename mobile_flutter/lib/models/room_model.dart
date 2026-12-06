@@ -12,6 +12,9 @@ class RoomModel {
   final String closingHour;
   final String? imageUrl;
   final String? description;
+  final double latitude;
+  final double longitude;
+  final int geofenceRadiusMeters;
 
   RoomModel({
     required this.id,
@@ -25,6 +28,9 @@ class RoomModel {
     required this.closingHour,
     this.imageUrl,
     this.description,
+    this.latitude = -7.770717,
+    this.longitude = 110.377724,
+    this.geofenceRadiusMeters = 75,
   });
 
   factory RoomModel.fromJson(Map<String, dynamic> json) {
@@ -51,6 +57,9 @@ class RoomModel {
       closingHour: json['closing_hour'] as String? ?? '17:00',
       imageUrl: json['image_url'] as String?,
       description: json['description'] as String?,
+      latitude: (json['latitude'] as num?)?.toDouble() ?? -7.770717,
+      longitude: (json['longitude'] as num?)?.toDouble() ?? 110.377724,
+      geofenceRadiusMeters: json['geofence_radius_meters'] as int? ?? 75,
     );
   }
 
@@ -67,6 +76,9 @@ class RoomModel {
       'closing_hour': closingHour,
       'image_url': imageUrl,
       'description': description,
+      'latitude': latitude,
+      'longitude': longitude,
+      'geofence_radius_meters': geofenceRadiusMeters,
     };
   }
 }
