@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/room_model.dart';
@@ -239,6 +240,26 @@ class SupabaseService {
             table: 'guilds',
             callback: (payload) {
               getGuilds();
+            },
+          )
+          .subscribe();
+      client
+          .channel('public:profiles')
+          .onPostgresChanges(
+            event: PostgresChangeEvent.update,
+            schema: 'public',
+            table: 'profiles',
+            callback: (payload) {
+              final updatedId = payload.newRecord['id']?.toString() ?? '';
+              if (updatedId.isNotEmpty && updatedId == _currentUser.id) {
+                unawaited(() async {
+                  final refreshed = await getCurrentUserProfile();
+                  if (refreshed != null) {
+                    _currentUser = refreshed;
+                    _userStreamController.add(_currentUser);
+                  }
+                }());
+              }
             },
           )
           .subscribe();
@@ -1444,6 +1465,106 @@ class SupabaseService {
           .update({'status': newStatus}).eq('id', roomId);
       unawaited(getRooms());
     } catch (_) {}
+  }
+
+  static Future<String?> uploadUserAvatar({
+    required String fileName,
+    required Uint8List fileBytes,
+  }) async {
+    final sbUser = client.auth.currentUser;
+    if (sbUser == null) {
+      throw Exception('Sesi login tidak ditemukan. Silakan login kembali.');
+    }
+    if (fileBytes.lengthInBytes > 2 * 1024 * 1024) {
+      throw Exception('Ukuran foto profil maksimal 2MB.');
+    }
+
+    final lower = fileName.toLowerCase();
+    final String ext;
+    final String contentType;
+    if (lower.endsWith('.png')) {
+      ext = 'png';
+      contentType = 'image/png';
+    } else if (lower.endsWith('.webp')) {
+      ext = 'webp';
+      contentType = 'image/webp';
+    } else if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) {
+      ext = 'jpg';
+      contentType = 'image/jpeg';
+    } else {
+      throw Exception('Format foto harus JPG, PNG, atau WebP.');
+    }
+
+    final ts = DateTime.now().millisecondsSinceEpoch;
+    final storagePath = '${sbUser.id}/avatar_$ts.$ext';
+
+    await client.storage.from('avatars').uploadBinary(
+          storagePath,
+          fileBytes,
+          fileOptions: FileOptions(
+            upsert: true,
+            contentType: contentType,
+            cacheControl: '3600',
+          ),
+        );
+
+    final publicUrl = client.storage.from('avatars').getPublicUrl(storagePath);
+    if (publicUrl.isEmpty) {
+      throw Exception('Gagal mendapatkan URL publik foto profil.');
+    }
+    return '$publicUrl?t=$ts';
+  }
+
+  /// Perbarui nama tampilan (`full_name`) dan/atau foto profil (`avatar_url`) di public.profiles.
+  /// Kolom `role` tidak pernah disentuh (dilindungi RLS & trigger).
+  static Future<UserModel> updateCurrentUserProfile({
+    required String fullName,
+    Uint8List? avatarBytes,
+    String? avatarFileName,
+    bool resetToGoogleAvatar = false,
+  }) async {
+    final cleanName = fullName.trim();
+    if (cleanName.isEmpty) {
+      throw Exception('Nama tampilan tidak boleh kosong.');
+    }
+    if (cleanName.length > 100) {
+      throw Exception('Nama tampilan maksimal 100 karakter.');
+    }
+
+    final sbUser = client.auth.currentUser;
+    if (sbUser == null) {
+      throw Exception('Sesi login tidak ditemukan. Silakan login kembali.');
+    }
+
+    String? nextAvatarUrl = _currentUser.avatarUrl;
+    if (avatarBytes != null && avatarFileName != null) {
+      nextAvatarUrl = await uploadUserAvatar(
+        fileName: avatarFileName,
+        fileBytes: avatarBytes,
+      );
+    } else if (resetToGoogleAvatar) {
+      final meta = sbUser.userMetadata ?? const <String, dynamic>{};
+      nextAvatarUrl =
+          (meta['avatar_url'] as String?) ?? (meta['picture'] as String?);
+    }
+
+    await client
+        .from('profiles')
+        .update({
+          'full_name': cleanName,
+          'avatar_url': nextAvatarUrl,
+        })
+        .eq('id', sbUser.id);
+
+    final refreshed = await getCurrentUserProfile();
+    _currentUser = refreshed ??
+        _currentUser.copyWith(
+          name: cleanName,
+          avatarUrl: nextAvatarUrl,
+          clearAvatar: nextAvatarUrl == null,
+        );
+    _userStreamController.add(_currentUser);
+    return _currentUser;
   }
 
   static Future<String?> uploadBookingDocument({

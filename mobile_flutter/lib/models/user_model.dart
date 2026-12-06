@@ -46,6 +46,25 @@ class UserModel {
   bool get isDosen => role == 'DOSEN';
   bool get isPengelola => role == 'ADMIN' || role == 'DOSEN';
 
+  UserModel copyWith({
+    String? name,
+    String? avatarUrl,
+    bool clearAvatar = false,
+  }) {
+    return UserModel(
+      id: id,
+      name: name ?? this.name,
+      email: email,
+      role: role,
+      department: department,
+      phone: phone,
+      avatarUrl: clearAvatar ? null : (avatarUrl ?? this.avatarUrl),
+      nimNip: nimNip,
+      authProvider: authProvider,
+      ssoVerified: ssoVerified,
+    );
+  }
+
   String get roleLabel {
     switch (role) {
       case 'ADMIN':

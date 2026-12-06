@@ -5,6 +5,7 @@ import { useApp } from '@/context/AppContext';
 import { UserRole } from '@/types';
 import { getRoleDisplayLabel } from '@/lib/authHelpers';
 import { NotificationDropdown } from './NotificationDropdown';
+import { EditProfileModal } from './EditProfileModal';
 import {
   Bell,
   ShieldCheck,
@@ -14,6 +15,7 @@ import {
   Menu,
   LogOut,
   CheckCircle2,
+  Pencil,
 } from 'lucide-react';
 
 interface NavbarProps {
@@ -23,6 +25,7 @@ interface NavbarProps {
 export const Navbar = ({ onToggleSidebar }: NavbarProps) => {
   const { currentUser, unreadNotifCount, logout } = useApp();
   const [isNotifOpen, setIsNotifOpen] = useState(false);
+  const [isEditProfileOpen, setIsEditProfileOpen] = useState(false);
 
   const getRoleBadge = (role: UserRole) => {
     switch (role) {
@@ -52,7 +55,8 @@ export const Navbar = ({ onToggleSidebar }: NavbarProps) => {
   };
 
   return (
-    <header className="fixed top-0 left-0 right-0 z-30 w-full bg-white/80 backdrop-blur-xl border-b border-white/90 shadow-glass-card transition-all no-print">
+    <>
+      <header className="fixed top-0 left-0 right-0 z-30 w-full bg-white/80 backdrop-blur-xl border-b border-white/90 shadow-glass-card transition-all no-print">
       <div className="px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
         {/* Left Side: Brand Logo and Mobile Menu */}
         <div className="flex items-center gap-3">
@@ -116,37 +120,47 @@ export const Navbar = ({ onToggleSidebar }: NavbarProps) => {
             <NotificationDropdown isOpen={isNotifOpen} onClose={() => setIsNotifOpen(false)} />
           </div>
 
-          {/* User Profile Summary & Logout */}
-          <div className="flex items-center gap-2.5 pl-2 sm:pl-3 border-l border-slate-200/80">
-            <div className="relative">
-              {currentUser.avatarUrl ? (
-                <img
-                  src={currentUser.avatarUrl}
-                  alt={currentUser.name}
-                  referrerPolicy="no-referrer"
-                  className="w-9 h-9 rounded-full object-cover ring-2 ring-teal-500/30"
-                />
-              ) : (
-                <div className="w-9 h-9 rounded-full btn-teal text-white font-extrabold text-xs flex items-center justify-center ring-2 ring-teal-500/30">
-                  {currentUser.name.charAt(0).toUpperCase()}
-                </div>
-              )}
-              <span
-                title="Terverifikasi Google OAuth + Supabase Auth"
-                className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-emerald-500 text-white flex items-center justify-center shadow"
-              >
-                <CheckCircle2 className="w-2.5 h-2.5" />
-              </span>
-            </div>
+          {/* User Profile Summary (Click to Edit) & Logout */}
+          <div className="flex items-center gap-2 pl-2 sm:pl-3 border-l border-slate-200/80">
+            <button
+              type="button"
+              onClick={() => setIsEditProfileOpen(true)}
+              className="flex items-center gap-2.5 p-1 pr-2 rounded-2xl hover:bg-white/80 border border-transparent hover:border-teal-200/80 transition-all group text-left"
+              title="Klik untuk edit nama tampilan & foto profil"
+            >
+              <div className="relative">
+                {currentUser.avatarUrl ? (
+                  <img
+                    src={currentUser.avatarUrl}
+                    alt={currentUser.name}
+                    referrerPolicy="no-referrer"
+                    className="w-9 h-9 rounded-full object-cover ring-2 ring-teal-500/30 group-hover:ring-brand-teal transition-all"
+                  />
+                ) : (
+                  <div className="w-9 h-9 rounded-full btn-teal text-white font-extrabold text-xs flex items-center justify-center ring-2 ring-teal-500/30">
+                    {currentUser.name.charAt(0).toUpperCase()}
+                  </div>
+                )}
+                <span
+                  title="Edit Profil"
+                  className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-emerald-500 group-hover:bg-brand-teal text-white flex items-center justify-center shadow transition-colors"
+                >
+                  <CheckCircle2 className="w-2.5 h-2.5 group-hover:hidden" />
+                  <Pencil className="w-2.5 h-2.5 hidden group-hover:block" />
+                </span>
+              </div>
 
-            <div className="hidden md:block text-left">
-              <div className="text-xs font-bold text-slate-900 leading-tight flex items-center gap-1.5">
-                <span className="truncate max-w-[150px]">{currentUser.name}</span>
+              <div className="hidden md:block text-left">
+                <div className="text-xs font-bold text-slate-900 leading-tight flex items-center gap-1.5">
+                  <span className="truncate max-w-[150px] group-hover:text-brand-tealDark transition-colors">
+                    {currentUser.name}
+                  </span>
+                </div>
+                <div className="text-[10px] text-slate-500 truncate max-w-[170px] mt-0.5">
+                  {currentUser.email}
+                </div>
               </div>
-              <div className="text-[10px] text-slate-500 truncate max-w-[170px] mt-0.5">
-                {currentUser.email}
-              </div>
-            </div>
+            </button>
 
             <button
               onClick={() => {
@@ -162,6 +176,12 @@ export const Navbar = ({ onToggleSidebar }: NavbarProps) => {
           </div>
         </div>
       </div>
-    </header>
+      </header>
+
+      <EditProfileModal
+        isOpen={isEditProfileOpen}
+        onClose={() => setIsEditProfileOpen(false)}
+      />
+    </>
   );
 };

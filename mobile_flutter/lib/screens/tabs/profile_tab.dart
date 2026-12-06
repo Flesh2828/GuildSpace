@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import '../../theme/app_theme.dart';
 import '../../models/user_model.dart';
@@ -16,6 +18,390 @@ class ProfileTab extends StatelessWidget {
     required this.userProfile,
     this.onProfileUpdated,
   });
+
+  Future<void> _showEditProfileSheet(BuildContext context, UserModel user) async {
+    final nameCtrl = TextEditingController(text: user.name);
+    Uint8List? pickedBytes;
+    String? pickedFileName;
+    bool resetToGoogle = false;
+    bool isSaving = false;
+    String? errorMessage;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final currentInitial = (nameCtrl.text.trim().isNotEmpty
+                  ? nameCtrl.text.trim()[0]
+                  : (user.name.isNotEmpty ? user.name[0] : 'U'))
+              .toUpperCase();
+
+          ImageProvider? previewImage;
+          if (pickedBytes != null) {
+            previewImage = MemoryImage(pickedBytes!);
+          } else if (!resetToGoogle &&
+              user.avatarUrl != null &&
+              user.avatarUrl!.isNotEmpty) {
+            previewImage = NetworkImage(user.avatarUrl!);
+          }
+
+          Future<void> pickPhoto() async {
+            try {
+              final result = await FilePicker.platform.pickFiles(
+                type: FileType.image,
+                withData: true,
+              );
+              if (result == null || result.files.isEmpty) return;
+              final file = result.files.first;
+              final bytes = file.bytes;
+              if (bytes == null) {
+                setModalState(() {
+                  errorMessage = 'Gagal membaca file gambar yang dipilih.';
+                });
+                return;
+              }
+              if (bytes.lengthInBytes > 2 * 1024 * 1024) {
+                setModalState(() {
+                  errorMessage = 'Ukuran foto profil maksimal 2MB.';
+                });
+                return;
+              }
+              final lower = file.name.toLowerCase();
+              if (!lower.endsWith('.jpg') &&
+                  !lower.endsWith('.jpeg') &&
+                  !lower.endsWith('.png') &&
+                  !lower.endsWith('.webp')) {
+                setModalState(() {
+                  errorMessage = 'Format foto harus JPG, PNG, atau WebP.';
+                });
+                return;
+              }
+              setModalState(() {
+                pickedBytes = bytes;
+                pickedFileName = file.name;
+                resetToGoogle = false;
+                errorMessage = null;
+              });
+            } catch (e) {
+              setModalState(() {
+                errorMessage = 'Gagal membuka galeri: $e';
+              });
+            }
+          }
+
+          return Padding(
+            padding: EdgeInsets.fromLTRB(
+              22,
+              14,
+              22,
+              MediaQuery.of(ctx).viewInsets.bottom + 24,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 44,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: AppColors.borderHighlight,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  const Text(
+                    'Edit Profil Akun',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Nama & foto profil langsung tersinkronisasi antara Mobile Flutter dan Web.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+
+                  // Avatar Preview
+                  Center(
+                    child: Stack(
+                      children: [
+                        Container(
+                          width: 92,
+                          height: 92,
+                          decoration: BoxDecoration(
+                            gradient: AppColors.welcomeGradient,
+                            shape: BoxShape.circle,
+                            image: previewImage != null
+                                ? DecorationImage(
+                                    image: previewImage,
+                                    fit: BoxFit.cover,
+                                  )
+                                : null,
+                            boxShadow: [
+                              BoxShadow(
+                                color: AppColors.primary.withValues(alpha: 0.25),
+                                blurRadius: 16,
+                                offset: const Offset(0, 4),
+                              ),
+                            ],
+                          ),
+                          child: previewImage != null
+                              ? null
+                              : Center(
+                                  child: Text(
+                                    currentInitial,
+                                    style: const TextStyle(
+                                      fontSize: 34,
+                                      fontWeight: FontWeight.bold,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ),
+                        ),
+                        Positioned(
+                          right: 0,
+                          bottom: 0,
+                          child: InkWell(
+                            onTap: isSaving ? null : pickPhoto,
+                            borderRadius: BorderRadius.circular(20),
+                            child: Container(
+                              width: 32,
+                              height: 32,
+                              decoration: BoxDecoration(
+                                color: AppColors.primary,
+                                shape: BoxShape.circle,
+                                border: Border.all(color: Colors.white, width: 2),
+                              ),
+                              child: const Icon(
+                                Icons.camera_alt_rounded,
+                                size: 16,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: isSaving ? null : pickPhoto,
+                        icon: const Icon(Icons.photo_library_rounded, size: 16),
+                        label: Text(
+                          pickedBytes != null
+                              ? 'Ganti Foto Terpilih'
+                              : 'Pilih Foto dari Galeri',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ),
+                      if (pickedBytes != null ||
+                          (user.avatarUrl != null && user.avatarUrl!.isNotEmpty))
+                        TextButton.icon(
+                          onPressed: isSaving
+                              ? null
+                              : () {
+                                  setModalState(() {
+                                    pickedBytes = null;
+                                    pickedFileName = null;
+                                    resetToGoogle = true;
+                                    errorMessage = null;
+                                  });
+                                },
+                          icon: const Icon(Icons.restore_rounded, size: 16),
+                          label: const Text(
+                            'Foto Google Bawaan',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    pickedFileName != null
+                        ? 'Terpilih: $pickedFileName (${(pickedBytes!.lengthInBytes / 1024).round()} KB)'
+                        : resetToGoogle
+                            ? 'Akan dikembalikan ke foto akun Google bawaan saat disimpan.'
+                            : 'Format JPG, PNG, WebP • Maksimal 2MB',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: AppColors.textMuted,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+
+                  TextField(
+                    controller: nameCtrl,
+                    enabled: !isSaving,
+                    maxLength: 100,
+                    style: const TextStyle(color: AppColors.textPrimary),
+                    decoration: const InputDecoration(
+                      labelText: 'Nama Tampilan *',
+                      hintText: 'Masukkan nama lengkap Anda',
+                      prefixIcon: Icon(Icons.person_rounded),
+                    ),
+                    onChanged: (_) {
+                      if (errorMessage != null) {
+                        setModalState(() => errorMessage = null);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 8),
+
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AppColors.background,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppColors.borderSubtle),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.verified_user_rounded,
+                          size: 16,
+                          color: AppColors.primary,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '${user.email} • Peran: ${user.roleLabel} (Terkunci RLS)',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: AppColors.textSecondary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  if (errorMessage != null) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: AppColors.statusRejectedBg,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: AppColors.statusRejected),
+                      ),
+                      child: Text(
+                        errorMessage!,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.statusRejected,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+
+                  const SizedBox(height: 18),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: isSaving ? null : () => Navigator.pop(ctx),
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(vertical: 13),
+                          ),
+                          child: const Text('Batal'),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: ElevatedButton(
+                          onPressed: isSaving
+                              ? null
+                              : () async {
+                                  final cleanName = nameCtrl.text.trim();
+                                  if (cleanName.isEmpty) {
+                                    setModalState(() {
+                                      errorMessage = 'Nama tampilan wajib diisi.';
+                                    });
+                                    return;
+                                  }
+                                  setModalState(() {
+                                    isSaving = true;
+                                    errorMessage = null;
+                                  });
+                                  try {
+                                    await SupabaseService.updateCurrentUserProfile(
+                                      fullName: cleanName,
+                                      avatarBytes: pickedBytes,
+                                      avatarFileName: pickedFileName,
+                                      resetToGoogleAvatar: resetToGoogle,
+                                    );
+                                    onProfileUpdated?.call();
+                                    if (ctx.mounted) Navigator.pop(ctx);
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(
+                                          content: Text(
+                                              'Profil berhasil diperbarui & tersinkronisasi!'),
+                                          backgroundColor:
+                                              AppColors.statusAvailable,
+                                        ),
+                                      );
+                                    }
+                                  } catch (e) {
+                                    setModalState(() {
+                                      isSaving = false;
+                                      errorMessage = e
+                                          .toString()
+                                          .replaceFirst('Exception: ', '');
+                                    });
+                                  }
+                                },
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.primary,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 13),
+                          ),
+                          child: isSaving
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : const Text('Simpan Profil'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
 
   Future<void> _handleLogout(BuildContext context) async {
     final confirmed = await showDialog<bool>(
@@ -84,38 +470,68 @@ class ProfileTab extends StatelessWidget {
               ),
               child: Column(
                 children: [
-                  Container(
-                    width: 80,
-                    height: 80,
-                    decoration: BoxDecoration(
-                      gradient: AppColors.welcomeGradient,
-                      shape: BoxShape.circle,
-                      image: (user.avatarUrl != null && user.avatarUrl!.isNotEmpty)
-                          ? DecorationImage(
-                              image: NetworkImage(user.avatarUrl!),
-                              fit: BoxFit.cover,
-                            )
-                          : null,
-                      boxShadow: [
-                        BoxShadow(
-                          color: AppColors.primary.withValues(alpha: 0.3),
-                          blurRadius: 16,
-                          offset: const Offset(0, 4),
+                  GestureDetector(
+                    onTap: () => _showEditProfileSheet(context, user),
+                    child: Stack(
+                      children: [
+                        Container(
+                          width: 80,
+                          height: 80,
+                          decoration: BoxDecoration(
+                            gradient: AppColors.welcomeGradient,
+                            shape: BoxShape.circle,
+                            image: (user.avatarUrl != null &&
+                                    user.avatarUrl!.isNotEmpty)
+                                ? DecorationImage(
+                                    image: NetworkImage(user.avatarUrl!),
+                                    fit: BoxFit.cover,
+                                  )
+                                : null,
+                            boxShadow: [
+                              BoxShadow(
+                                color: AppColors.primary.withValues(alpha: 0.3),
+                                blurRadius: 16,
+                                offset: const Offset(0, 4),
+                              ),
+                            ],
+                          ),
+                          child: (user.avatarUrl != null &&
+                                  user.avatarUrl!.isNotEmpty)
+                              ? null
+                              : Center(
+                                  child: Text(
+                                    name.isNotEmpty
+                                        ? name[0].toUpperCase()
+                                        : 'U',
+                                    style: const TextStyle(
+                                      fontSize: 32,
+                                      fontWeight: FontWeight.bold,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ),
+                        ),
+                        Positioned(
+                          right: 0,
+                          bottom: 0,
+                          child: Container(
+                            width: 26,
+                            height: 26,
+                            decoration: BoxDecoration(
+                              color: AppColors.primary,
+                              shape: BoxShape.circle,
+                              border:
+                                  Border.all(color: Colors.white, width: 2),
+                            ),
+                            child: const Icon(
+                              Icons.edit_rounded,
+                              size: 13,
+                              color: Colors.white,
+                            ),
+                          ),
                         ),
                       ],
                     ),
-                    child: (user.avatarUrl != null && user.avatarUrl!.isNotEmpty)
-                        ? null
-                        : Center(
-                            child: Text(
-                              name.isNotEmpty ? name[0].toUpperCase() : 'U',
-                              style: const TextStyle(
-                                fontSize: 32,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
                   ),
                   const SizedBox(height: 14),
                   Text(
@@ -152,6 +568,28 @@ class ProfileTab extends StatelessWidget {
                         color: AppColors.primaryLight,
                         fontWeight: FontWeight.bold,
                         fontSize: 11,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  OutlinedButton.icon(
+                    onPressed: () => _showEditProfileSheet(context, user),
+                    icon: const Icon(Icons.edit_rounded, size: 15),
+                    label: const Text(
+                      'Edit Profil & Foto',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.primary,
+                      side: BorderSide(
+                        color: AppColors.primary.withValues(alpha: 0.45),
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 8,
                       ),
                     ),
                   ),

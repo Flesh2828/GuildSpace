@@ -51,6 +51,11 @@ interface AppContextType {
   authError: string | null;
   signInWithGoogle: () => Promise<void>;
   refreshProfile: () => Promise<void>;
+  updateProfile: (data: {
+    fullName: string;
+    avatarFile?: File | null;
+    resetToGoogleAvatar?: boolean;
+  }) => Promise<{ success: boolean; error?: string }>;
   logout: () => Promise<void>;
   setCurrentUser: (user: User) => void;
   rooms: Room[];
@@ -569,6 +574,116 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     }
   }, [loadProfileFromSupabase]);
 
+  const updateProfile = React.useCallback(
+    async (data: {
+      fullName: string;
+      avatarFile?: File | null;
+      resetToGoogleAvatar?: boolean;
+    }): Promise<{ success: boolean; error?: string }> => {
+      const cleanName = data.fullName.trim();
+      if (!cleanName) {
+        return { success: false, error: 'Nama tampilan tidak boleh kosong.' };
+      }
+      if (cleanName.length > 100) {
+        return { success: false, error: 'Nama tampilan maksimal 100 karakter.' };
+      }
+
+      const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
+      const authUser = sessionData.session?.user;
+      if (sessionErr || !authUser) {
+        return { success: false, error: 'Sesi login tidak ditemukan. Silakan login kembali.' };
+      }
+
+      let nextAvatarUrl: string | null | undefined = currentUser.avatarUrl;
+
+      if (data.avatarFile) {
+        const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+        if (!allowedTypes.includes(data.avatarFile.type)) {
+          return {
+            success: false,
+            error: 'Format gambar tidak didukung. Gunakan JPG, PNG, atau WebP.',
+          };
+        }
+        if (data.avatarFile.size > 2 * 1024 * 1024) {
+          return {
+            success: false,
+            error: 'Ukuran foto profil maksimal 2MB.',
+          };
+        }
+
+        const ext =
+          data.avatarFile.type === 'image/png'
+            ? 'png'
+            : data.avatarFile.type === 'image/webp'
+            ? 'webp'
+            : 'jpg';
+        const storagePath = `${authUser.id}/avatar_${Date.now()}.${ext}`;
+
+        const { error: uploadErr } = await supabase.storage
+          .from('avatars')
+          .upload(storagePath, data.avatarFile, {
+            upsert: true,
+            contentType: data.avatarFile.type,
+            cacheControl: '3600',
+          });
+
+        if (uploadErr) {
+          return {
+            success: false,
+            error: `Gagal mengunggah foto ke bucket avatars: ${uploadErr.message}`,
+          };
+        }
+
+        const { data: pubData } = supabase.storage.from('avatars').getPublicUrl(storagePath);
+        if (!pubData?.publicUrl) {
+          return { success: false, error: 'Gagal mendapatkan URL publik foto profil.' };
+        }
+        nextAvatarUrl = `${pubData.publicUrl}?t=${Date.now()}`;
+      } else if (data.resetToGoogleAvatar) {
+        const meta = (authUser.user_metadata || {}) as Record<string, unknown>;
+        nextAvatarUrl =
+          (meta.avatar_url ? String(meta.avatar_url) : null) ||
+          (meta.picture ? String(meta.picture) : null);
+      }
+
+      const { data: updatedRow, error: updateErr } = await supabase
+        .from('profiles')
+        .update({
+          full_name: cleanName,
+          avatar_url: nextAvatarUrl ?? null,
+        })
+        .eq('id', authUser.id)
+        .select('*')
+        .maybeSingle();
+
+      if (updateErr) {
+        return {
+          success: false,
+          error: `Gagal menyimpan perubahan profil: ${updateErr.message}`,
+        };
+      }
+
+      const mapped = mapSupabaseProfileToUser(
+        authUser,
+        (updatedRow as Record<string, unknown> | null) || {
+          email: currentUser.email,
+          full_name: cleanName,
+          avatar_url: nextAvatarUrl ?? null,
+          role: currentUser.role.toLowerCase(),
+          department: currentUser.department,
+          phone: currentUser.phone,
+        }
+      );
+
+      StorageService.upsertAuthenticatedUser(mapped);
+      setCurrentUserState(mapped);
+      setAllUsers(StorageService.getUsers());
+      addToast('Profil berhasil diperbarui dan disinkronkan!', 'success');
+      return { success: true };
+    },
+    [currentUser, addToast]
+  );
+
   useEffect(() => {
     let isMounted = true;
     refreshData();
@@ -685,6 +800,9 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'guilds' }, () => {
         void fetchExtrasFromSupabase();
       })
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'profiles' }, () => {
+        void refreshProfile();
+      })
       .subscribe();
 
     // Periodic 15-minute Anti Ghost-Booking Auto-Release sweep
@@ -710,6 +828,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   }, [
     refreshData,
     loadProfileFromSupabase,
+    refreshProfile,
     fetchRoomsFromSupabase,
     fetchFromSupabase,
     fetchExtrasFromSupabase,
@@ -1513,6 +1632,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
         authError,
         signInWithGoogle,
         refreshProfile,
+        updateProfile,
         logout,
         setCurrentUser,
         rooms,
