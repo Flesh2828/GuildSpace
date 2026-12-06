@@ -265,6 +265,8 @@ export const MlReservationInsightsStrip = ({
     reservation.estimatedEnergyKwh ?? fallback?.linearRegression.estimatedEnergyKwh ?? 4.5;
   const isHighRisk =
     reservation.isHighRiskNoShow ?? (noShowPct >= 50);
+  const isSpam =
+    reservation.isSpam ?? fallback?.naiveBayes.isSpam ?? false;
 
   const recBadgeClass =
     recommendation === 'AUTO_APPROVE'
@@ -296,6 +298,12 @@ export const MlReservationInsightsStrip = ({
         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-500/10 text-teal-800 border border-teal-200/80">
           {category}
         </span>
+        {isSpam && (
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-500/15 text-rose-800 border border-rose-300/80 inline-flex items-center gap-1">
+            <ShieldAlert className="w-2.5 h-2.5" />
+            Spam / Tidak Valid
+          </span>
+        )}
         <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-indigo-500/10 text-indigo-800 border border-indigo-200/80 tabular-nums">
           No-Show {noShowPct}%
         </span>

@@ -58,6 +58,44 @@ describe('GuildSpace ML Engine (Web Parity with Flutter)', () => {
       });
       expect(spam.naiveBayes.isSpam).toBe(true);
       expect(spam.svm.recommendation).toBe('AUTO_REJECT');
+      expect(spam.logisticRegression.isHighRisk).toBe(true);
+    });
+
+    it('detects keyboard-mash and cyclic gibberish strings (asdasdasdada, jkjkjkjkjk, sdsdsdsdsd) as SPAM + HIGH no-show + AUTO_REJECT', () => {
+      const gibberishInputs = [
+        'asdasdasdada',
+        'jkjkjkjkjk',
+        'sdsdsdsdsd',
+        'qwertyuiop',
+        'mabar gabut',
+        'djsfhksdfh',
+      ];
+      for (const txt of gibberishInputs) {
+        const res = evaluateGuildSpaceMl({
+          purpose: txt,
+          participantCount: 30,
+          capacity: 40,
+          durationHours: 2,
+          userRole: 'MAHASISWA',
+          pastNoShowCount: 0,
+        });
+        expect(res.naiveBayes.isSpam, `Expected "${txt}" to be SPAM`).toBe(true);
+        expect(res.svm.recommendation, `Expected "${txt}" to be AUTO_REJECT`).toBe('AUTO_REJECT');
+        expect(res.logisticRegression.isHighRisk, `Expected "${txt}" to be HIGH no-show risk`).toBe(true);
+      }
+
+      const validShort = evaluateGuildSpaceMl({
+        purpose: 'Rapat UKM',
+        participantCount: 25,
+        capacity: 40,
+        durationHours: 2,
+        userRole: 'MAHASISWA',
+        pastNoShowCount: 0,
+      });
+      expect(validShort.naiveBayes.isSpam).toBe(false);
+      expect(validShort.naiveBayes.predictedCategory).toBe('ORMAWA');
+      expect(validShort.svm.recommendation).toBe('AUTO_APPROVE');
+      expect(validShort.logisticRegression.isHighRisk).toBe(false);
     });
 
     it('recommends AUTO_APPROVE for optimal fill ratio with zero no-show & no conflict', () => {

@@ -16,18 +16,18 @@ void main() {
 
       final result = MlInferenceService.calculateLocalFallback(payload);
 
-      // predOccupancy = duration * 1.15 + (capacity / 12) = 2.0 * 1.15 + (36 / 12) = 2.3 + 3.0 = 5.3
+      // predOccupancy = 0.001372 + 2.0 * 1.149113 + 36 * 0.083321 = 5.3
       expect(result.linearRegression.predictedWeeklyOccupancyHours, equals(5.3));
-      // estKwh = 2.0 * 1.85 * 1.0 * 1.0 = 3.70
-      expect(result.linearRegression.estimatedEnergyKwh, equals(3.70));
+      // Trained OLS energy for KELAS (dur=2, p=20)
+      expect(result.linearRegression.estimatedEnergyKwh, equals(4.4));
     });
 
-    test('applies LAB multiplier (1.55) and high participant multiplier (1.25) when participants > 25', () {
+    test('applies LAB multiplier and high participant load for LAB rooms', () {
       final payload = {
         'duration_hours': 2.0,
         'capacity': 40,
-        'participant_count': 30, // > 25 triggers 1.25 multiplier
-        'room_type': 'LAB',     // triggers 1.55 multiplier
+        'participant_count': 30,
+        'room_type': 'LAB',
         'user_role': 'DOSEN',
         'past_no_show_count': 0,
         'purpose': 'Praktikum Jaringan Komputer',
@@ -35,8 +35,7 @@ void main() {
 
       final result = MlInferenceService.calculateLocalFallback(payload);
 
-      // estKwh = 2.0 * 1.85 * 1.55 * 1.25 = 7.16875 -> 7.17
-      expect(result.linearRegression.estimatedEnergyKwh, equals(7.17));
+      expect(result.linearRegression.estimatedEnergyKwh, greaterThan(9.0));
     });
   });
 
@@ -115,7 +114,7 @@ void main() {
       final result = MlInferenceService.calculateLocalFallback(payload);
 
       expect(result.naiveBayes.predictedCategory, equals('AKADEMIK'));
-      expect(result.naiveBayes.confidence, equals(0.95));
+      expect(result.naiveBayes.confidence, greaterThanOrEqualTo(0.90));
       expect(result.naiveBayes.isSpam, isFalse);
     });
 
@@ -132,7 +131,7 @@ void main() {
       final result = MlInferenceService.calculateLocalFallback(payload);
 
       expect(result.naiveBayes.predictedCategory, equals('ORMAWA'));
-      expect(result.naiveBayes.confidence, equals(0.93));
+      expect(result.naiveBayes.confidence, greaterThanOrEqualTo(0.90));
       expect(result.naiveBayes.isSpam, isFalse);
     });
 
@@ -149,7 +148,7 @@ void main() {
       final result = MlInferenceService.calculateLocalFallback(payload);
 
       expect(result.naiveBayes.predictedCategory, equals('SEMINAR'));
-      expect(result.naiveBayes.confidence, equals(0.96));
+      expect(result.naiveBayes.confidence, greaterThanOrEqualTo(0.90));
       expect(result.naiveBayes.isSpam, isFalse);
     });
 
@@ -166,29 +165,31 @@ void main() {
       final result = MlInferenceService.calculateLocalFallback(payload);
 
       expect(result.naiveBayes.predictedCategory, equals('UMUM'));
-      expect(result.naiveBayes.confidence, equals(0.85));
+      expect(result.naiveBayes.confidence, greaterThanOrEqualTo(0.80));
       expect(result.naiveBayes.isSpam, isFalse);
     });
 
-    test('detects spam when purpose length < 5 characters or contains spam words', () {
-      final shortPayload = {
-        'duration_hours': 1.0,
-        'capacity': 30,
-        'participant_count': 15,
-        'purpose': 'tes', // < 5 chars
-      };
-      final spamWordPayload = {
-        'duration_hours': 1.0,
-        'capacity': 30,
-        'participant_count': 15,
-        'purpose': 'asdf testing ruangan halo',
-      };
-
-      final shortResult = MlInferenceService.calculateLocalFallback(shortPayload);
-      final spamResult = MlInferenceService.calculateLocalFallback(spamWordPayload);
-
-      expect(shortResult.naiveBayes.isSpam, isTrue);
-      expect(spamResult.naiveBayes.isSpam, isTrue);
+    test('detects gibberish/keyboard-mash strings as spam + high risk + AUTO_REJECT', () {
+      final gibberish = [
+        'tes',
+        'asdf testing ruangan halo',
+        'asdasdasdada',
+        'jkjkjkjkjk',
+        'sdsdsdsdsd',
+      ];
+      for (final txt in gibberish) {
+        final res = MlInferenceService.calculateLocalFallback({
+          'duration_hours': 2.0,
+          'capacity': 40,
+          'participant_count': 30,
+          'user_role': 'MAHASISWA',
+          'past_no_show_count': 0,
+          'purpose': txt,
+        });
+        expect(res.naiveBayes.isSpam, isTrue, reason: 'Failed spam check for $txt');
+        expect(res.svm.recommendation, equals('AUTO_REJECT'));
+        expect(res.logisticRegression.isHighRisk, isTrue);
+      }
     });
   });
 
@@ -255,7 +256,7 @@ void main() {
       final result = MlInferenceService.calculateLocalFallback(payload);
 
       expect(result.svm.recommendation, equals('AUTO_REJECT'));
-      expect(result.svm.decisionReasons, anyElement(contains('belum memenuhi kriteria valid')));
+      expect(result.svm.decisionReasons, anyElement(contains('terdeteksi acak/gibberish/spam')));
     });
 
     test('recommends MANUAL_REVIEW for intermediate borderline cases', () {

@@ -1,10 +1,12 @@
 import { supabase } from '@/lib/supabase';
 import { MlApprovalRecommendation, MlCategory, Reservation, RoomType } from '@/types';
+import trainedWeights from '@/lib/mlTrainedWeights.json';
 
 export interface NaiveBayesResult {
   predictedCategory: MlCategory;
   confidence: number;
   isSpam: boolean;
+  spamProbability: number;
   filterMessage: string;
 }
 
@@ -57,6 +59,180 @@ export interface MlEvaluationParams {
   notes?: string;
 }
 
+interface NbModelWeights {
+  classes: string[];
+  logPriors: Record<string, number>;
+  unkLogProbs: Record<string, number>;
+  logLikelihoods: Record<string, Record<string, number>>;
+}
+
+const KNOWN_CAMPUS_WORDS = new Set([
+  'rapat', 'koordinasi', 'kuliah', 'praktikum', 'seminar', 'workshop', 'diskusi',
+  'belajar', 'kelompok', 'skripsi', 'sidang', 'tugas', 'akhir', 'dosen', 'ukm',
+  'himpunan', 'hmif', 'bem', 'dpm', 'ormawa', 'panitia', 'pelantikan', 'kegiatan',
+  'pelatihan', 'webinar', 'bootcamp', 'simposium', 'expo', 'talkshow', 'riset',
+  'penelitian', 'bimbingan', 'asistensi', 'responsi', 'tutorial', 'ujian', 'uts',
+  'uas', 'wisuda', 'sosialisasi', 'musyawarah', 'pleno', 'evaluasi', 'sharing',
+  'session', 'mentoring', 'lomba', 'kompetisi', 'latihan', 'musik', 'teater',
+  'paduan', 'suara', 'futsal', 'basket', 'robotika', 'coding', 'hackathon',
+  'pengabdian', 'masyarakat', 'kkn', 'konsultasi', 'proyek', 'presentasi', 'demo',
+  'komunitas', 'guild', 'divisi', 'departemen', 'fakultas', 'prodi', 'jurusan',
+  'informatika', 'teknik', 'ekonomi', 'hukum', 'psikologi', 'kedokteran', 'matakuliah',
+  'laboratorium', 'lab', 'kelas', 'pengganti', 'tambahan', 'persiapan', 'acara',
+  'festival', 'pameran', 'donor', 'darah', 'bakti', 'sosial', 'ldk', 'mubes',
+  'makrab', 'ospek', 'orientasi', 'penerimaan', 'anggota', 'baru', 'wisudawan',
+  'alumni', 'karir', 'rekrutmen', 'kajian', 'agama', 'rohani', 'doa', 'bersama',
+  'internal', 'eksternal', 'tim', 'inti', 'harian', 'pengurus', 'umum',
+  'nasional', 'internasional', 'mahasiswa', 'kampus', 'akademik', 'ruang', 'audio',
+  'video', 'desain', 'fotografi', 'jurnalistik', 'pers', 'pecinta', 'alam',
+]);
+
+const QWERTY_CLUSTERS = [
+  'asdf', 'sdfg', 'dfgh', 'fghj', 'ghjk', 'hjkl', 'qwer', 'wert', 'erty', 'rtyu',
+  'tyui', 'yuio', 'uiop', 'zxcv', 'xcvb', 'cvbn', 'vbnm', 'jkl', 'fgh', 'fdsa',
+  'rewq', 'vcxz', 'mnbv', 'qaz', 'wsx', 'edc', 'rfv', 'tgb', 'yhn', 'ujm',
+];
+
+const EXPLICIT_SPAM_WORDS = new Set([
+  'asdf', 'qwer', 'qwerty', 'zxcv', 'zxcvbn', 'test', 'testing', 'tes', 'halo',
+  'hello', 'coba', 'coba-coba', 'ngasal', 'asal', 'gabut', 'mabar', 'random',
+  'zzzz', 'xxxx', 'aaaa', 'wkwk', 'wkwkwk', 'haha', 'hahaha', 'hehe', 'xixi',
+  'peminjaman biasa', 'biasa', 'apa aja', 'bebas', 'terserah', 'kosong', 'null',
+  'none', 'spam', 'anjay', 'bosen', 'hehehe',
+]);
+
+function sigmoid(z: number): number {
+  if (z > 30) return 1;
+  if (z < -30) return 0;
+  return 1 / (1 + Math.exp(-z));
+}
+
+function dot(weights: number[], features: number[]): number {
+  let s = 0;
+  for (let i = 0; i < weights.length; i++) {
+    s += weights[i] * (features[i] ?? 0);
+  }
+  return s;
+}
+
+function tokenizeWords(text: string): string[] {
+  return text.toLowerCase().match(/[a-z0-9]+/g) || [];
+}
+
+function extractChar3Grams(text: string): string[] {
+  const clean = text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  if (!clean) return ['<EMPTY>'];
+  const padded = `#${clean}#`;
+  if (padded.length < 3) return [padded];
+  const grams: string[] = [];
+  for (let i = 0; i <= padded.length - 3; i++) {
+    grams.push(padded.slice(i, i + 3));
+  }
+  return grams;
+}
+
+function extractSpamStructuralTokens(text: string): string[] {
+  const raw = text.trim().toLowerCase();
+  const letters = raw.replace(/[^a-z]/g, '');
+  const digits = raw.replace(/[^0-9]/g, '');
+  const words = tokenizeWords(raw);
+  const tokens: string[] = [];
+
+  if (raw.length < 5 || letters.length < 4) {
+    tokens.push('__STRUCT_TOO_SHORT__');
+  } else {
+    tokens.push('__STRUCT_LEN_OK__');
+  }
+
+  if (digits.length > letters.length) {
+    tokens.push('__STRUCT_MOSTLY_DIGITS__');
+  }
+
+  if (letters.length > 0) {
+    let vowels = 0;
+    const distinct = new Set<string>();
+    for (const ch of letters) {
+      distinct.add(ch);
+      if (ch === 'a' || ch === 'e' || ch === 'i' || ch === 'o' || ch === 'u') {
+        vowels++;
+      }
+    }
+    const vowelRatio = vowels / letters.length;
+    if (vowelRatio < 0.16) {
+      tokens.push('__STRUCT_VERY_LOW_VOWEL__');
+    } else if (vowelRatio > 0.78) {
+      tokens.push('__STRUCT_VERY_HIGH_VOWEL__');
+    } else {
+      tokens.push('__STRUCT_NORMAL_VOWEL__');
+    }
+
+    const uniqueRatio = distinct.size / letters.length;
+    if (letters.length >= 6 && uniqueRatio <= 0.36) {
+      tokens.push('__STRUCT_LOW_UNIQUE_CHARS__');
+    } else if (letters.length >= 8 && distinct.size <= 3) {
+      tokens.push('__STRUCT_FEW_DISTINCT_CHARS__');
+    }
+
+    if (/([a-z]{1,3})\1{2,}/.test(letters)) {
+      tokens.push('__STRUCT_CYCLIC_REPEAT__');
+    }
+
+    if (/[bcdfghjklmnpqrstvwxyz]{5,}/.test(letters)) {
+      tokens.push('__STRUCT_CONSONANT_CLUSTER__');
+    }
+
+    if (QWERTY_CLUSTERS.some((cl) => letters.includes(cl))) {
+      tokens.push('__STRUCT_QWERTY_MASH__');
+    }
+  }
+
+  const knownHits = words.filter((w) => KNOWN_CAMPUS_WORDS.has(w)).length;
+  if (knownHits === 0) {
+    tokens.push('__STRUCT_NO_CAMPUS_WORD__');
+  } else {
+    tokens.push('__STRUCT_HAS_CAMPUS_WORD__');
+  }
+
+  if (words.length === 1 && words[0].length >= 8 && knownHits === 0) {
+    tokens.push('__STRUCT_LONG_UNKNOWN_SINGLE_TOKEN__');
+  }
+
+  if (EXPLICIT_SPAM_WORDS.has(raw) || words.some((w) => EXPLICIT_SPAM_WORDS.has(w))) {
+    tokens.push('__STRUCT_EXPLICIT_SPAM_WORD__');
+  }
+
+  return tokens;
+}
+
+function predictNbProba(model: NbModelWeights, tokens: string[]): Record<string, number> {
+  const scores: Record<string, number> = {};
+  let maxScore = -Infinity;
+  for (const cls of model.classes) {
+    let s = model.logPriors[cls] ?? 0;
+    const ll = model.logLikelihoods[cls] || {};
+    const unk = model.unkLogProbs[cls] ?? -10;
+    for (const tok of tokens) {
+      s += ll[tok] ?? unk;
+    }
+    scores[cls] = s;
+    if (s > maxScore) maxScore = s;
+  }
+
+  let sumExp = 0;
+  const exps: Record<string, number> = {};
+  for (const cls of model.classes) {
+    const val = Math.exp(scores[cls] - maxScore);
+    exps[cls] = val;
+    sumExp += val;
+  }
+
+  const probs: Record<string, number> = {};
+  for (const cls of model.classes) {
+    probs[cls] = sumExp > 0 ? exps[cls] / sumExp : 1 / model.classes.length;
+  }
+  return probs;
+}
+
 export function inferRoomType(roomName?: string, explicitType?: string): RoomType {
   if (explicitType) {
     const upper = explicitType.toUpperCase();
@@ -85,46 +261,79 @@ export function evaluateGuildSpaceMl(params: MlEvaluationParams): GuildSpaceMlBu
     hasScheduleConflict = false,
   } = params;
 
-  const cleanPurpose = purpose.trim().toLowerCase();
+  const cleanPurpose = purpose.trim();
   const resolvedRoomType = inferRoomType(roomName, roomType);
 
-  // ========================================================
-  // 1. NAIVE BAYES: Kategorisasi Otomatis & Filter Anti-Spam
-  // ========================================================
-  const spamKeywords = /(asdf|qwer|test|halo|zzzz|peminjaman biasa|random|coba-coba)/i;
-  const isTooShort = cleanPurpose.length < 5;
-  const isSpam = isTooShort || spamKeywords.test(cleanPurpose);
+  // ===========================================================================
+  // 1. NAIVE BAYES TERLATIH (Dataset 1.600 sampel):
+  //    Head A: Char 3-Gram + Morphological Anti-Spam / Gibberish Detector
+  //    Head B: Multinomial Word-Token Category Classifier
+  // ===========================================================================
+  const spamModel = trainedWeights.naiveBayesSpam as NbModelWeights;
+  const spamTokens = [
+    ...extractChar3Grams(cleanPurpose),
+    ...extractSpamStructuralTokens(cleanPurpose),
+  ];
+  const spamProbaMap = predictNbProba(spamModel, spamTokens);
+  const spamProbability = Number((spamProbaMap.SPAM ?? 0).toFixed(4));
+  const isSpam = spamProbability >= 0.5;
+
+  const categoryModel = trainedWeights.naiveBayesCategory as NbModelWeights;
+  const wordTokens = tokenizeWords(cleanPurpose);
+  const catProbaMap = predictNbProba(categoryModel, wordTokens);
 
   let predictedCategory: MlCategory = 'UMUM';
   let categoryConfidence = 0.85;
-
-  if (/(sidang\s+pleno|bem|hima|hmif|rapat|ormawa|kegiatan|panitia|pelantikan|himpunan|dpm|guild|pleno|koordinasi|musyawarah|ldk)/i.test(cleanPurpose) && !/(kuliah|praktikum|dosen|skripsi|matakuliah|responsi|laboratorium|tutorial)/i.test(cleanPurpose)) {
-    predictedCategory = 'ORMAWA';
-    categoryConfidence = 0.94;
-  } else if (/(praktikum|kuliah|dosen|tugas|skripsi|sidang|matakuliah|responsi|laboratorium|tutorial)/i.test(cleanPurpose)) {
-    predictedCategory = 'AKADEMIK';
-    categoryConfidence = 0.96;
-  } else if (/(seminar|workshop|webinar|pelatihan|narasumber|talkshow|simposium|bootcamp|expo)/i.test(cleanPurpose)) {
-    predictedCategory = 'SEMINAR';
-    categoryConfidence = 0.97;
+  if (!isSpam) {
+    let bestCat: MlCategory = 'UMUM';
+    let bestProb = -1;
+    for (const cls of ['AKADEMIK', 'ORMAWA', 'SEMINAR', 'UMUM'] as MlCategory[]) {
+      const p = catProbaMap[cls] ?? 0;
+      if (p > bestProb) {
+        bestProb = p;
+        bestCat = cls;
+      }
+    }
+    predictedCategory = bestCat;
+    categoryConfidence = Number(Math.min(0.99, Math.max(0.65, bestProb)).toFixed(2));
+  } else {
+    predictedCategory = 'UMUM';
+    categoryConfidence = Number(Math.max(0.85, spamProbability).toFixed(2));
   }
 
   const naiveBayes: NaiveBayesResult = {
     predictedCategory,
     confidence: categoryConfidence,
     isSpam,
+    spamProbability,
     filterMessage: isSpam
-      ? 'Terdeteksi karakter acak atau deskripsi terlalu ringkas (< 5 karakter)'
-      : 'Lolos filter NLP validitas tujuan kegiatan',
+      ? `Terdeteksi teks acak/gibberish atau tujuan tidak valid (Probabilitas Spam: ${Math.round(
+          spamProbability * 100
+        )}%)`
+      : 'Lolos filter Naive Bayes (tujuan kegiatan valid & terstruktur)',
   };
 
-  // ========================================================
-  // 2. LOGISTIC REGRESSION: Probabilitas Risiko No-Show
-  // ========================================================
-  const isMahasiswa = userRole.toUpperCase() === 'MAHASISWA';
-  const roleBias = isMahasiswa ? 0.35 : -0.25;
-  const z = -1.85 + pastNoShowCount * 1.15 + roleBias + (durationHours > 4 ? 0.45 : 0.0);
-  const probScore = Number((1 / (1 + Math.exp(-z))).toFixed(3));
+  // ===========================================================================
+  // 2. LOGISTIC REGRESSION TERLATIH (Batch Gradient Descent + L2):
+  //    Memprediksi probabilitas risiko No-Show termasuk penalti tinggi untuk input spam
+  // ===========================================================================
+  const safeCap = capacity > 0 ? capacity : 1;
+  const fillRatio = participantCount / safeCap;
+  const severeMismatch = fillRatio > 1.2 || (fillRatio < 0.1 && capacity >= 50) ? 1.0 : 0.0;
+  const isMahasiswa = userRole.toUpperCase() === 'MAHASISWA' ? 1.0 : 0.0;
+  const isLongDuration = durationHours > 4.0 ? 1.0 : 0.0;
+  const pastNoShowClamped = Math.min(Math.max(0, pastNoShowCount), 5);
+
+  const lrModel = trainedWeights.logisticRegression;
+  const lrFeatures = [
+    pastNoShowClamped,
+    isMahasiswa,
+    isLongDuration,
+    spamProbability,
+    severeMismatch,
+  ];
+  const z = lrModel.bias + dot(lrModel.weights, lrFeatures);
+  const probScore = Number(sigmoid(z).toFixed(3));
   const noShowPercent = Number((probScore * 100).toFixed(1));
   const isHighRisk = probScore >= 0.5;
 
@@ -133,64 +342,133 @@ export function evaluateGuildSpaceMl(params: MlEvaluationParams): GuildSpaceMlBu
     noShowScore: probScore,
     isHighRisk,
     riskLevel: noShowPercent < 20 ? 'LOW' : noShowPercent < 50 ? 'MEDIUM' : 'HIGH',
-    formulaBreakdown: `Sigmoid: 1 / (1 + e^-z), z = ${z.toFixed(2)} (Rekam jejak: ${pastNoShowCount} no-show, peran: ${userRole})`,
+    formulaBreakdown: `Sigmoid(z = ${z.toFixed(2)}) • Histori: ${pastNoShowCount} no-show, Spam: ${Math.round(
+      spamProbability * 100
+    )}%, Peran: ${userRole}`,
   };
 
-  // ========================================================
-  // 3. SVM: Smart Approval & Deteksi Risiko Konflik Slot Jadwal
-  // ========================================================
-  const fillRatio = participantCount / (capacity > 0 ? capacity : 1);
-  let recommendation: MlApprovalRecommendation = 'MANUAL_REVIEW';
-  const reasons: string[] = [];
+  // ===========================================================================
+  // 3. LINEAR SVM ONE-VS-REST TERLATIH (Subgradient Hinge Loss + Guardrail):
+  //    Mengklasifikasikan AUTO_APPROVE / MANUAL_REVIEW / AUTO_REJECT
+  // ===========================================================================
+  const optimalBand = fillRatio >= 0.35 && fillRatio <= 1.0 ? 1.0 : 0.0;
+  const borderBand =
+    (fillRatio >= 0.1 && fillRatio < 0.35) || (fillRatio > 1.0 && fillRatio <= 1.2) ? 1.0 : 0.0;
+  const overload = fillRatio > 1.2 ? 1.0 : 0.0;
+  const underfill = fillRatio < 0.1 ? 1.0 : 0.0;
+  const hasConflictFlag = hasScheduleConflict ? 1.0 : 0.0;
+  const pastNoShowNorm = Math.min(pastNoShowClamped / 3.0, 1.0);
 
+  const svmFeatures = [
+    optimalBand,
+    borderBand,
+    overload,
+    underfill,
+    spamProbability,
+    probScore,
+    hasConflictFlag,
+    durationHours > 6.0 ? 1.0 : 0.0,
+    pastNoShowNorm,
+  ];
+
+  const svmClasses = trainedWeights.svmOneVsRest.classes as Record<
+    MlApprovalRecommendation,
+    { weights: number[]; bias: number }
+  >;
+  const svmScores = (['AUTO_APPROVE', 'MANUAL_REVIEW', 'AUTO_REJECT'] as MlApprovalRecommendation[]).map(
+    (cls) => ({
+      cls,
+      score: svmClasses[cls].bias + dot(svmClasses[cls].weights, svmFeatures),
+    })
+  );
+  svmScores.sort((a, b) => b.score - a.score);
+
+  let recommendation: MlApprovalRecommendation = svmScores[0].cls;
+  const marginGap = Math.max(0.1, svmScores[0].score - svmScores[1].score);
+  const marginConfidence = Number(Math.min(0.99, Math.max(0.75, sigmoid(marginGap * 1.5))).toFixed(2));
+  const reasons: string[] = [];
   const hasConflictRisk = hasScheduleConflict || durationHours > 8;
 
+  // Hard domain guardrails aligned with trained SVM hyperplane
   if (hasScheduleConflict) {
     recommendation = 'AUTO_REJECT';
-    reasons.push('Terdeteksi risiko bentrok slot jadwal dengan reservasi lain yang telah disetujui');
+    reasons.push('Terdeteksi risiko bentrok slot jadwal dengan reservasi lain atau kuliah SIAKAD');
   } else if (isSpam) {
     recommendation = 'AUTO_REJECT';
-    reasons.push('Tujuan reservasi ditandai spam/tidak memenuhi standar deskripsi kegiatan');
+    reasons.push(
+      'Deskripsi tujuan terdeteksi acak/gibberish/spam oleh Naive Bayes (wajib isi agenda kegiatan yang jelas)'
+    );
   } else if (fillRatio > 1.2) {
     recommendation = 'AUTO_REJECT';
     reasons.push(`Jumlah peserta (${participantCount}) melebihi 120% batas aman ruangan (${capacity})`);
-  } else if (fillRatio < 0.1 && capacity >= 50) {
-    recommendation = 'MANUAL_REVIEW';
-    reasons.push('Tingkat keterisian ruangan sangat minim (< 10%), disarankan memakai ruang diskusi kecil');
-  } else if (fillRatio >= 0.35 && fillRatio <= 1.0 && pastNoShowCount === 0 && !isHighRisk && !hasConflictRisk) {
-    recommendation = 'AUTO_APPROVE';
+  } else if (fillRatio < 0.1) {
+    recommendation = 'AUTO_REJECT';
+    reasons.push(
+      `Rasio keterisian terlalu rendah (${Math.round(fillRatio * 100)}% < 10%), disarankan memilih ruang lebih kecil`
+    );
+  } else if (recommendation === 'AUTO_APPROVE' && !isHighRisk && !hasConflictRisk && pastNoShowCount === 0) {
     reasons.push(`Rasio keterisian optimal (${Math.round(fillRatio * 100)}%)`);
-    reasons.push('Profil pemohon terverifikasi & slot jadwal terdeteksi bebas konflik');
+    reasons.push('Tujuan kegiatan valid & risiko no-show rendah');
   } else {
-    recommendation = 'MANUAL_REVIEW';
-    reasons.push('Memerlukan telaah manual verifikasi ketersediaan dan fasilitas khusus');
+    if (recommendation === 'AUTO_APPROVE' && (isHighRisk || hasConflictRisk || pastNoShowCount > 0)) {
+      recommendation = 'MANUAL_REVIEW';
+    }
+    if (isHighRisk) {
+      reasons.push(`Risiko no-show tinggi (${noShowPercent}%) — memerlukan konfirmasi manual pengelola`);
+    } else {
+      reasons.push(
+        `Rasio keterisian ${Math.round(fillRatio * 100)}% — memerlukan telaah manual admin Sarpras`
+      );
+    }
   }
 
   const svm: SvmResult = {
     recommendation,
     hasConflictRisk,
-    marginConfidence: recommendation === 'AUTO_APPROVE' ? 0.94 : 0.88,
+    marginConfidence,
     reasons,
   };
 
-  // ========================================================
-  // 4. LINEAR REGRESSION: Estimasi Konsumsi Daya Listrik (kWh) & Okupansi
-  // ========================================================
+  // ===========================================================================
+  // 4. MULTIPLE LINEAR REGRESSION TERLATIH (Ridge OLS Normal Equation):
+  //    Estimasi konsumsi listrik (kWh) & proyeksi okupansi mingguan
+  // ===========================================================================
   const hasAcCentral = roomFacilities.some((f) => /AC Central/i.test(f));
   const hasLabEquipment =
     resolvedRoomType === 'LAB' ||
     roomFacilities.some((f) => /PC|Workstation|RTX|Server/i.test(f));
   const hasProAudio = roomFacilities.some((f) => /Sound System|Lighting|Proyektor 4K/i.test(f));
 
-  const coolingRate = hasAcCentral ? 2.4 : 1.1;
-  const lightingRate = capacity > 100 ? 0.95 : 0.45;
-  const deviceRate = (hasLabEquipment ? 1.85 : 0.35) + (hasProAudio ? 0.6 : 0) + participantCount * 0.015;
+  const energyBeta = trainedWeights.linearRegression.energyBeta;
+  const occBeta = trainedWeights.linearRegression.occupancyBeta;
 
-  const coolingKwh = Number((coolingRate * durationHours).toFixed(2));
-  const lightingKwh = Number((lightingRate * durationHours).toFixed(2));
-  const deviceKwh = Number((deviceRate * durationHours).toFixed(2));
-  const estimatedEnergyKwh = Number((coolingKwh + lightingKwh + deviceKwh).toFixed(2));
-  const predictedOccupancyHours = Number((durationHours * 1.15 + capacity / 12).toFixed(1));
+  const coolingRate = hasAcCentral ? energyBeta[1] * 0.55 + energyBeta[2] : energyBeta[1] * 0.55;
+  const lightingRate =
+    (capacity > 100 ? energyBeta[3] : 0) + energyBeta[1] * 0.25;
+  const deviceRate =
+    energyBeta[1] * 0.2 +
+    (hasLabEquipment ? energyBeta[4] : 0) +
+    (hasProAudio ? energyBeta[5] : 0) +
+    participantCount * energyBeta[6];
+
+  const coolingKwh = Number(Math.max(0.1, coolingRate * durationHours).toFixed(2));
+  const lightingKwh = Number(Math.max(0.1, lightingRate * durationHours).toFixed(2));
+  const deviceKwh = Number(Math.max(0.1, deviceRate * durationHours).toFixed(2));
+  const estimatedEnergyKwh = Number(
+    Math.max(
+      0.5,
+      energyBeta[0] +
+        energyBeta[1] * durationHours +
+        energyBeta[2] * durationHours * (hasAcCentral ? 1 : 0) +
+        energyBeta[3] * durationHours * (capacity > 100 ? 1 : 0) +
+        energyBeta[4] * durationHours * (hasLabEquipment ? 1 : 0) +
+        energyBeta[5] * durationHours * (hasProAudio ? 1 : 0) +
+        energyBeta[6] * durationHours * participantCount
+    ).toFixed(2)
+  );
+  const predictedOccupancyHours = Number(
+    Math.max(0.5, occBeta[0] + occBeta[1] * durationHours + occBeta[2] * capacity).toFixed(1)
+  );
 
   const linearRegression: LinearRegressionResult = {
     estimatedEnergyKwh,
@@ -214,7 +492,7 @@ export function evaluateGuildSpaceMl(params: MlEvaluationParams): GuildSpaceMlBu
 
 /**
  * Memanggil Supabase Edge Function `ml-inference` (parity dengan Flutter MlInferenceService)
- * dengan timeout 3500ms dan graceful fallback ke kalkulasi lokal.
+ * dengan timeout 3500ms dan graceful fallback ke model lokal terlatih.
  */
 export async function evaluateGuildSpaceMlAsync(
   params: MlEvaluationParams,
@@ -275,21 +553,27 @@ export async function evaluateGuildSpaceMlAsync(
       lr.predicted_weekly_occupancy_hours ?? localBaseline.linearRegression.predictedOccupancyHours
     );
 
-    // Preserve schedule conflict override locally since Edge Function doesn't query browser local overlaps
     const remoteRec = (svmRemote.recommendation as MlApprovalRecommendation) || localBaseline.svm.recommendation;
-    const effectiveRec: MlApprovalRecommendation = params.hasScheduleConflict ? 'AUTO_REJECT' : remoteRec;
+    const effectiveRec: MlApprovalRecommendation = params.hasScheduleConflict
+      ? 'AUTO_REJECT'
+      : localBaseline.naiveBayes.isSpam
+      ? 'AUTO_REJECT'
+      : remoteRec;
     const remoteReasons = Array.isArray(svmRemote.decision_reasons)
       ? (svmRemote.decision_reasons as string[])
       : localBaseline.svm.reasons;
+
+    const effectiveSpam = Boolean(nb.is_spam ?? localBaseline.naiveBayes.isSpam);
 
     return {
       naiveBayes: {
         predictedCategory: ((nb.predicted_category as MlCategory) || localBaseline.naiveBayes.predictedCategory),
         confidence: Number(nb.confidence ?? localBaseline.naiveBayes.confidence),
-        isSpam: Boolean(nb.is_spam ?? localBaseline.naiveBayes.isSpam),
-        filterMessage: Boolean(nb.is_spam)
-          ? 'Terdeteksi karakter acak atau deskripsi terlalu ringkas (< 5 karakter)'
-          : 'Lolos filter NLP validitas tujuan kegiatan (Edge Inference)',
+        isSpam: effectiveSpam,
+        spamProbability: localBaseline.naiveBayes.spamProbability,
+        filterMessage: effectiveSpam
+          ? 'Terdeteksi teks acak/gibberish atau deskripsi belum memenuhi standar kegiatan'
+          : 'Lolos filter Naive Bayes (Edge Inference)',
       },
       svm: {
         recommendation: effectiveRec,

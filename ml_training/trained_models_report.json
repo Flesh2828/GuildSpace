@@ -1,0 +1,65 @@
+{
+  "dataset": {
+    "total": 1600,
+    "train": 1280,
+    "test": 320,
+    "valid_samples": 1200,
+    "spam_gibberish_samples": 400
+  },
+  "metrics_test_split": {
+    "naive_bayes_category_accuracy": 1.0,
+    "naive_bayes_spam_accuracy": 1.0,
+    "naive_bayes_spam_precision": 1.0,
+    "naive_bayes_spam_recall": 1.0,
+    "logistic_regression_noshow_accuracy": 0.9781,
+    "svm_approval_accuracy": 0.9875,
+    "linear_regression_energy": {
+      "mae": 0.0291,
+      "rmse": 0.0386,
+      "r2": 1.0
+    },
+    "linear_regression_occupancy": {
+      "mae": 0.0449,
+      "rmse": 0.0572,
+      "r2": 0.9999
+    }
+  },
+  "sanity_checks": {
+    "asdasdasdada": {
+      "spam_prob": 1.0,
+      "is_spam": true,
+      "category": "UMUM",
+      "noshow_prob": 0.8434
+    },
+    "jkjkjkjkjk": {
+      "spam_prob": 1.0,
+      "is_spam": true,
+      "category": "UMUM",
+      "noshow_prob": 0.8434
+    },
+    "sdsdsdsdsd": {
+      "spam_prob": 1.0,
+      "is_spam": true,
+      "category": "UMUM",
+      "noshow_prob": 0.8434
+    },
+    "Rapat UKM": {
+      "spam_prob": 0.0,
+      "is_spam": false,
+      "category": "ORMAWA",
+      "noshow_prob": 0.0453
+    },
+    "Praktikum Basis Data": {
+      "spam_prob": 0.0,
+      "is_spam": false,
+      "category": "AKADEMIK",
+      "noshow_prob": 0.0453
+    },
+    "Workshop AI": {
+      "spam_prob": 0.0,
+      "is_spam": false,
+      "category": "SEMINAR",
+      "noshow_prob": 0.0453
+    }
+  }
+}

@@ -6,6 +6,7 @@ import { UserRole } from '@/types';
 import { getRoleDisplayLabel } from '@/lib/authHelpers';
 import { NotificationDropdown } from './NotificationDropdown';
 import { EditProfileModal } from './EditProfileModal';
+import { LogoutConfirmModal } from './LogoutConfirmModal';
 import {
   Bell,
   ShieldCheck,
@@ -23,9 +24,10 @@ interface NavbarProps {
 }
 
 export const Navbar = ({ onToggleSidebar }: NavbarProps) => {
-  const { currentUser, unreadNotifCount, logout } = useApp();
+  const { currentUser, unreadNotifCount } = useApp();
   const [isNotifOpen, setIsNotifOpen] = useState(false);
   const [isEditProfileOpen, setIsEditProfileOpen] = useState(false);
+  const [isLogoutModalOpen, setIsLogoutModalOpen] = useState(false);
 
   const getRoleBadge = (role: UserRole) => {
     switch (role) {
@@ -163,11 +165,8 @@ export const Navbar = ({ onToggleSidebar }: NavbarProps) => {
             </button>
 
             <button
-              onClick={() => {
-                if (confirm('Apakah Anda yakin ingin keluar (Logout)?')) {
-                  void logout();
-                }
-              }}
+              type="button"
+              onClick={() => setIsLogoutModalOpen(true)}
               className="p-2 rounded-xl text-slate-500 hover:text-rose-600 hover:bg-rose-50/80 transition-colors"
               title="Keluar (Logout)"
             >
@@ -181,6 +180,11 @@ export const Navbar = ({ onToggleSidebar }: NavbarProps) => {
       <EditProfileModal
         isOpen={isEditProfileOpen}
         onClose={() => setIsEditProfileOpen(false)}
+      />
+
+      <LogoutConfirmModal
+        isOpen={isLogoutModalOpen}
+        onClose={() => setIsLogoutModalOpen(false)}
       />
     </>
   );
