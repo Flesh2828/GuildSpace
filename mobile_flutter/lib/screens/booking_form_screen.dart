@@ -4,6 +4,7 @@ import '../theme/app_theme.dart';
 import '../utils/date_formatter.dart';
 import '../models/room_model.dart';
 import '../services/supabase_service.dart';
+import '../services/ai_booking_service.dart';
 import '../controllers/booking_ml_controller.dart';
 import '../widgets/ml_smart_approval_badge.dart';
 import '../widgets/ml_energy_occupancy_card.dart';
@@ -57,6 +58,12 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
 
   // 4. Machine Learning Real-Time Controller
   late final BookingMlController _mlController;
+
+  // 4b. AI Smart Booking Assistant (Google Gemini API)
+  final _aiPromptController = TextEditingController();
+  bool _isAiParsing = false;
+  AiSmartBookingSuggestion? _aiSuggestion;
+  String? _aiError;
 
   // Helper untuk mendapatkan opsi jumlah peserta berdasarkan kapasitas ruangan
   List<int> _getParticipantOptions(int maxCapacity) {
@@ -142,7 +149,94 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
     _purposeController.dispose();
     _additionalFacilitiesController.dispose();
     _notesController.dispose();
+    _aiPromptController.dispose();
     super.dispose();
+  }
+
+  Future<void> _handleAiSmartBooking([String? presetPrompt]) async {
+    final query = (presetPrompt ?? _aiPromptController.text).trim();
+    if (query.length < 5) {
+      setState(() {
+        _aiError = 'Ketik minimal 5 karakter kebutuhan ruangan Anda.';
+      });
+      return;
+    }
+    if (presetPrompt != null) {
+      _aiPromptController.text = presetPrompt;
+    }
+
+    setState(() {
+      _isAiParsing = true;
+      _aiError = null;
+    });
+
+    try {
+      final result = await AiBookingService.parseNaturalBooking(
+        prompt: query,
+        rooms: _rooms,
+      );
+      if (!mounted) return;
+
+      setState(() {
+        if (result.roomId != null &&
+            _rooms.any((r) => r.id == result.roomId)) {
+          _selectedRoomId = result.roomId;
+        }
+        final parsedDate = DateTime.tryParse(result.date);
+        if (parsedDate != null) {
+          _selectedDate = parsedDate;
+        }
+        final sParts = result.startTime.split(':');
+        if (sParts.length >= 2) {
+          _startTime = TimeOfDay(
+            hour: int.tryParse(sParts[0]) ?? _startTime.hour,
+            minute: int.tryParse(sParts[1]) ?? _startTime.minute,
+          );
+        }
+        final eParts = result.endTime.split(':');
+        if (eParts.length >= 2) {
+          _endTime = TimeOfDay(
+            hour: int.tryParse(eParts[0]) ?? _endTime.hour,
+            minute: int.tryParse(eParts[1]) ?? _endTime.minute,
+          );
+        }
+        final room = _rooms.where((r) => r.id == _selectedRoomId).firstOrNull;
+        if (room != null) {
+          final opts = _getParticipantOptions(room.capacity);
+          _selectedParticipantCount = opts.firstWhere(
+            (o) => o >= result.participantCount,
+            orElse: () => opts.last,
+          );
+        }
+        if (result.purpose.isNotEmpty) {
+          _purposeController.text = result.purpose;
+        }
+        if (result.additionalFacilities.isNotEmpty) {
+          _additionalFacilitiesController.text = result.additionalFacilities;
+        }
+        _aiSuggestion = result;
+      });
+
+      _triggerMlEvaluation();
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Gemini AI mengisi otomatis (${result.roomName ?? 'Ruangan terbaik'})!',
+          ),
+          backgroundColor: AppColors.statusAvailable,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _aiError = e.toString().replaceFirst('Exception: ', '');
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _isAiParsing = false);
+      }
+    }
   }
 
   void _triggerMlEvaluation() {
@@ -465,6 +559,131 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
               child: ListView(
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
                 children: [
+                  // AI SMART BOOKING ASSISTANT (Google Gemini API)
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: AppColors.surface,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(
+                        color: AppColors.brandTeal.withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              width: 34,
+                              height: 34,
+                              decoration: BoxDecoration(
+                                gradient: AppColors.brandGradient,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: const Icon(
+                                Icons.auto_awesome_rounded,
+                                color: Colors.white,
+                                size: 18,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            const Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'AI Smart Booking (Gemini AI)',
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w800,
+                                      color: AppColors.textPrimary,
+                                    ),
+                                  ),
+                                  Text(
+                                    'Ketik kebutuhan ruang dengan bahasa alami untuk isi otomatis',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: AppColors.textSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _aiPromptController,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            color: AppColors.textPrimary,
+                          ),
+                          decoration: const InputDecoration(
+                            hintText:
+                                'Misal: Rapat BEM 25 org besok 14:00-16:00 butuh proyektor',
+                            prefixIcon: Icon(Icons.chat_bubble_outline, size: 18),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          width: double.infinity,
+                          child: ElevatedButton.icon(
+                            onPressed:
+                                _isAiParsing ? null : () => _handleAiSmartBooking(),
+                            icon: _isAiParsing
+                                ? const SizedBox(
+                                    width: 15,
+                                    height: 15,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                : const Icon(Icons.auto_awesome, size: 16),
+                            label: Text(
+                              _isAiParsing
+                                  ? 'Menganalisis dengan Gemini AI...'
+                                  : 'Isi Formulir Otomatis (Gemini AI)',
+                            ),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.brandTeal,
+                              foregroundColor: Colors.white,
+                            ),
+                          ),
+                        ),
+                        if (_aiError != null) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            _aiError!,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: AppColors.statusRejected,
+                            ),
+                          ),
+                        ],
+                        if (_aiSuggestion != null && _aiError == null) ...[
+                          const SizedBox(height: 8),
+                          Container(
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: AppColors.statusAvailable.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              'Gemini (${_aiSuggestion!.model}): ${_aiSuggestion!.reasoning}',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                color: AppColors.textPrimary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+
                   // SECTION 1: Identitas Pemesan
                   _buildSectionCard(
                     stepNumber: '1',

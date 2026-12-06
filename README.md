@@ -33,19 +33,21 @@ Aplikasi Web (Next.js) dan Mobile (Flutter) terhubung ke satu proyek **Supabase*
 |  2. PostgreSQL + Realtime (rooms, reservations, academic_schedules,           |
 |     bot_integrations, external_notification_logs, profiles, role_whitelist)   |
 |  3. Storage Buckets (room-images, booking-documents)                          |
-|  4. Edge Functions (ml-inference, create-reservation, approve-reservation)    |
+|  4. Edge Functions (ml-inference, ai-smart-booking, create-reservation,       |
+|     approve-reservation)                                                      |
 +---------------------------------------+---------------------------------------+
                                         |
                                         v
 +-------------------------------------------------------------------------------+
-|                          INTEGRASI EKSTERNAL & ML                             |
+|                          INTEGRASI EKSTERNAL, AI & ML                         |
+|  • Google Gemini API (/api/ai/smart-booking & Edge Function ai-smart-booking) |
 |  • Discord Webhook API (/api/integrations/notify & Flutter HTTP Client)       |
 |  • 4 Model ML (Naive Bayes, Logistic Regression, SVM, Linear Regression)      |
 +-------------------------------------------------------------------------------+
 ```
 
 ### Rincian Stack Teknologi
-- **Web Application (`src/`):** Next.js 14 (`14.2.35`, App Router), React 18, TypeScript 5, Tailwind CSS 3.4, `lucide-react`, `qrcode`, `@supabase/supabase-js`, dan **Vitest** (21 unit test terverifikasi).
+- **Web Application (`src/`):** Next.js 14 (`14.2.35`, App Router), React 18, TypeScript 5, Tailwind CSS 3.4, `lucide-react`, `qrcode`, `@supabase/supabase-js`, dan **Vitest** (24 unit test terverifikasi).
 - **Mobile Application (`mobile_flutter/`):** Flutter / Dart (`sdk >= 3.0.0`), `supabase_flutter`, `qr_flutter`, `file_picker`, `http`, `google_fonts`, `cached_network_image`.
 - **Database & Serverless (`supabase/`):** PostgreSQL, Supabase Auth (Google OAuth PKCE), Supabase Realtime (`postgres_changes`), Supabase Storage, serta Deno Edge Functions (`ml-inference`, `create-reservation`, `approve-reservation`).
 
@@ -75,13 +77,15 @@ Aplikasi Web (Next.js) dan Mobile (Flutter) terhubung ke satu proyek **Supabase*
    - Berjalan lewat Supabase Edge Function `ml-inference` dengan **Local On-Device Fallback** (`src/lib/mlEngine.ts` & `mobile_flutter/lib/services/ml_service.dart`), sehingga tetap aktif meskipun perangkat sedang *offline*.
 5. **Sinkronisasi Jadwal Kuliah (SIAKAD/Sarpras) & Validasi Anti-Bentrok:**
    - Impor jadwal kuliah via endpoint `/api/academic-sync` (GET feed & POST CSV) dan pemblokiran jadwal manual oleh Admin/Dosen agar tidak bertabrakan dengan kegiatan komunitas.
-6. **Guild Hub, Ekspor Laporan Resmi Sarpras & Bot Discord:**
+6. **AI Smart Booking Assistant (Google Gemini API):**
+   - Ekstraksi bahasa alami (*NLP Smart Booking Parser*) menggunakan **Google Gemini API** (`gemini-3.1-flash-lite` dengan *fallback* `gemini-3-flash-preview`) melalui endpoint server `/api/ai/smart-booking` (Web) dan Supabase Edge Function `ai-smart-booking` (Mobile Flutter).
+   - Pengguna cukup mengetik kalimat seperti *"Rapat panitia BEM 25 orang besok jam 14:00-16:00 butuh proyektor"* → Gemini AI merekomendasikan ruangan terbaik dari katalog aktif dan langsung mengisi (*auto-fill*) formulir reservasi, yang otomatis memicu evaluasi 4 model ML.
+7. **Guild Hub, Ekspor Laporan Resmi Sarpras & Bot Discord:**
    - Pengelolaan komunitas, kode undangan, peran anggota, dan agenda yang terhubung langsung ke form reservasi (saat ini masih tersimpan di *local cache* masing-masing klien).
    - Ekspor laporan resmi standar Sarpras dalam format **Excel Multi-Sheet (`.xls` SpreadsheetML)**, **CSV UTF-8**, dan **PDF Siap Cetak** beserta penjadwalan laporan.
    - Pengiriman notifikasi *live* ke channel Discord melalui Discord Webhook API (`/api/integrations/notify` & Flutter HTTP client).
 
 ### Rencana Pengembangan Lanjutan (Belum Selesai / Tahap Berikutnya)
-- **Integrasi AI API Eksternal (misalnya Google Gemini API):** NLP *Smart Booking Parser* dari instruksi bahasa alami (*"rapat 12 orang besok sore butuh proyektor"*).
 - **Sinkronisasi Cloud Penuh Modul Guild Hub:** Menyinkronkan `guilds`, anggota, dan agenda ke tabel `public.guilds` secara *real-time* lintas perangkat.
 - **Pengerasan RLS Tabel Operasional & Penyelarasan Skema:** Mengaktifkan kembali RLS per-role pada 6 tabel operasional setelah fase uji sinkronisasi selesai.
 - **GPS Hardware Asli di Flutter & Skala Besar:** Integrasi plugin `geolocator` pada APK Mobile, *Common Free Time Finder* skala besar, serta *re-training* otomatis model ML berbasis data historis riil.
@@ -118,6 +122,7 @@ Aplikasi Web (Next.js) dan Mobile (Flutter) terhubung ke satu proyek **Supabase*
    - `NEXT_PUBLIC_SUPABASE_URL`
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY` (atau `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`)
    - `NEXT_PUBLIC_AUTH_REDIRECT_URL`
+   - `GEMINI_API_KEY` *(dari Google AI Studio — hanya di sisi server, jangan gunakan prefix `NEXT_PUBLIC_`)*
 2. Instal dependensi dan jalankan server pengembangan:
    ```bash
    npm install

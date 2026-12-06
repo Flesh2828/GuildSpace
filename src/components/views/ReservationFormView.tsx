@@ -28,7 +28,10 @@ import {
   X,
   Sparkles,
   MapPin,
+  Wand2,
+  Loader2,
 } from 'lucide-react';
+import { AiSmartBookingResult } from '@/lib/aiSmartBooking';
 
 export const ReservationFormView = () => {
   const {
@@ -70,6 +73,80 @@ export const ReservationFormView = () => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [attachedFile, setAttachedFile] = useState<File | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // AI Smart Booking Assistant (Google Gemini API)
+  const [aiPrompt, setAiPrompt] = useState('');
+  const [isAiParsing, setIsAiParsing] = useState(false);
+  const [aiSuggestion, setAiSuggestion] = useState<AiSmartBookingResult | null>(null);
+  const [aiError, setAiError] = useState<string | null>(null);
+
+  const handleAiSmartParse = async (customPrompt?: string) => {
+    const query = (customPrompt ?? aiPrompt).trim();
+    if (query.length < 5) {
+      setAiError('Ketik minimal 5 karakter (contoh: "Rapat 20 orang besok jam 14:00 butuh proyektor").');
+      return;
+    }
+    if (customPrompt) setAiPrompt(customPrompt);
+
+    setIsAiParsing(true);
+    setAiError(null);
+    try {
+      const todayIso = new Date().toISOString().split('T')[0];
+      const res = await fetch('/api/ai/smart-booking', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: query,
+          todayIso,
+          rooms: rooms.map((r) => ({
+            id: r.id,
+            name: r.name,
+            building: r.building,
+            capacity: r.capacity,
+            facilities: r.facilities,
+            status: r.status,
+            openingHour: r.openingHour,
+            closingHour: r.closingHour,
+          })),
+        }),
+      });
+
+      const json = (await res.json()) as {
+        success?: boolean;
+        data?: AiSmartBookingResult;
+        error?: string;
+      };
+
+      if (!res.ok || !json.success || !json.data) {
+        const msg = json.error || 'Gagal memproses permintaan dengan Gemini AI.';
+        setAiError(msg);
+        addToast(msg, 'error');
+        return;
+      }
+
+      const parsed = json.data;
+      if (parsed.roomId) setRoomId(parsed.roomId);
+      setDate(parsed.date);
+      setStartTime(parsed.startTime);
+      setEndTime(parsed.endTime);
+      setParticipantCount(parsed.participantCount);
+      setPurpose(parsed.purpose);
+      if (parsed.additionalFacilities) {
+        setAdditionalFacilities(parsed.additionalFacilities);
+      }
+      setAiSuggestion(parsed);
+      addToast(
+        `Gemini AI berhasil mengisi formulir otomatis (${parsed.roomName || 'Ruangan terbaik'})!`,
+        'success'
+      );
+    } catch {
+      const msg = 'Koneksi ke endpoint Gemini AI gagal. Periksa jaringan Anda.';
+      setAiError(msg);
+      addToast(msg, 'error');
+    } finally {
+      setIsAiParsing(false);
+    }
+  };
 
   // Sync user & prefilled room/slot
   useEffect(() => {
@@ -395,8 +472,112 @@ export const ReservationFormView = () => {
         </div>
         <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-brand-mint text-brand-tealDark text-xs font-extrabold border border-teal-200/80 self-start sm:self-auto">
           <Sparkles className="w-3.5 h-3.5" />
-          Edge ML + Supabase Sync
+          Gemini AI + Edge ML + Supabase Sync
         </span>
+      </div>
+
+      {/* AI Smart Booking Assistant Card (Google Gemini API) */}
+      <div className="glass-card rounded-[24px] p-5 border border-teal-200/80 bg-gradient-to-br from-teal-50/80 via-white/85 to-sky-50/70 space-y-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-2xl btn-teal text-white flex items-center justify-center shadow-sm flex-shrink-0">
+              <Wand2 className="w-4 h-4" />
+            </div>
+            <div>
+              <h2 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+                <span>AI Smart Booking Assistant</span>
+                <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-brand-mint text-brand-tealDark border border-teal-200">
+                  Google Gemini API
+                </span>
+              </h2>
+              <p className="text-[11px] text-slate-600">
+                Ketik kebutuhan kegiatan dengan bahasa alami — Gemini AI otomatis memilih ruangan terbaik dan mengisi formulir di bawah.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-col sm:flex-row gap-2.5">
+          <input
+            type="text"
+            value={aiPrompt}
+            onChange={(e) => setAiPrompt(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                void handleAiSmartParse();
+              }
+            }}
+            placeholder='Contoh: "Rapat panitia HMIF 25 orang besok jam 14:00 sampai 16:00 butuh proyektor"'
+            className="flex-1 px-4 py-2.5 text-xs rounded-2xl glass-input text-slate-900 font-medium"
+          />
+          <button
+            type="button"
+            disabled={isAiParsing}
+            onClick={() => void handleAiSmartParse()}
+            className="px-4 py-2.5 rounded-2xl btn-teal text-white text-xs font-extrabold inline-flex items-center justify-center gap-2 whitespace-nowrap disabled:opacity-70"
+          >
+            {isAiParsing ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>Menganalisis...</span>
+              </>
+            ) : (
+              <>
+                <Sparkles className="w-4 h-4" />
+                <span>Isi Otomatis AI</span>
+              </>
+            )}
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+          <span className="text-slate-500 font-semibold">Coba cepat:</span>
+          <button
+            type="button"
+            onClick={() =>
+              void handleAiSmartParse(
+                'Rapat koordinasi BEM 25 orang besok jam 14:00 sampai 16:00 butuh proyektor dan AC'
+              )
+            }
+            className="px-2.5 py-1 rounded-full glass-pill text-slate-700 hover:text-brand-tealDark hover:bg-white font-semibold transition-colors"
+          >
+            &ldquo;Rapat BEM 25 org besok 14:00-16:00&rdquo;
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              void handleAiSmartParse(
+                'Workshop Machine Learning 35 mahasiswa lusa jam 09:00 sampai 12:00 butuh komputer lab'
+              )
+            }
+            className="px-2.5 py-1 rounded-full glass-pill text-slate-700 hover:text-brand-tealDark hover:bg-white font-semibold transition-colors"
+          >
+            &ldquo;Workshop ML 35 org di Lab lusa pagi&rdquo;
+          </button>
+        </div>
+
+        {aiError && (
+          <div className="p-3 rounded-2xl bg-rose-50/90 border border-rose-200 text-rose-800 text-xs flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 text-rose-600 flex-shrink-0 mt-0.5" />
+            <span>{aiError}</span>
+          </div>
+        )}
+
+        {aiSuggestion && !aiError && (
+          <div className="p-3.5 rounded-2xl bg-emerald-50/85 border border-emerald-200/90 text-emerald-950 text-xs flex items-start gap-2.5">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <div className="font-extrabold flex items-center gap-2 flex-wrap">
+                <span>Rekomendasi AI Diterapkan: {aiSuggestion.roomName || 'Slot Terisi'}</span>
+                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/80 text-emerald-800 border border-emerald-200">
+                  {aiSuggestion.model}
+                </span>
+              </div>
+              <p className="text-emerald-900/90 leading-relaxed">{aiSuggestion.reasoning}</p>
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
