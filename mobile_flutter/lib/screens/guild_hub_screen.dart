@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../models/guild_model.dart';
@@ -18,15 +19,27 @@ class _GuildHubScreenState extends State<GuildHubScreen> {
   List<GuildModel> _guilds = [];
   String? _selectedGuildId;
   final _inviteController = TextEditingController();
+  StreamSubscription<List<GuildModel>>? _guildsSub;
 
   @override
   void initState() {
     super.initState();
     _refresh();
+    _guildsSub = SupabaseService.guildsStream.listen((updated) {
+      if (!mounted) return;
+      setState(() {
+        _guilds = List.from(updated);
+        if (_selectedGuildId == null && _guilds.isNotEmpty) {
+          _selectedGuildId = _guilds.first.id;
+        }
+      });
+    });
+    unawaited(SupabaseService.getGuilds());
   }
 
   @override
   void dispose() {
+    _guildsSub?.cancel();
     _inviteController.dispose();
     super.dispose();
   }
@@ -48,9 +61,11 @@ class _GuildHubScreenState extends State<GuildHubScreen> {
     );
   }
 
-  void _joinByCode() {
+  Future<void> _joinByCode() async {
     final code = _inviteController.text.trim();
     if (code.isEmpty) return;
+    await SupabaseService.getGuilds();
+    if (!mounted) return;
     try {
       final joined = SupabaseService.joinGuild(code);
       _inviteController.clear();

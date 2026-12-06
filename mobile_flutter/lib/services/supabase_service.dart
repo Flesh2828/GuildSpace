@@ -231,6 +231,17 @@ class SupabaseService {
             },
           )
           .subscribe();
+      client
+          .channel('public:guilds')
+          .onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'guilds',
+            callback: (payload) {
+              getGuilds();
+            },
+          )
+          .subscribe();
     } catch (_) {}
   }
 
@@ -744,6 +755,45 @@ class SupabaseService {
   // 1. GUILD HUB (KOMUNITAS, ANGGOTA & AGENDA)
   // ==========================================
 
+  static Future<List<GuildModel>> getGuilds() async {
+    initRealtime();
+    try {
+      final rows = await client
+          .from('guilds')
+          .select()
+          .order('created_at', ascending: false)
+          .timeout(const Duration(seconds: 4));
+
+      if (rows.isNotEmpty) {
+        final remoteGuilds = rows
+            .map((r) => GuildModel.fromSupabaseRow(Map<String, dynamic>.from(r)))
+            .toList();
+        final map = <String, GuildModel>{};
+        for (final g in SeedData.getInitialGuilds()) {
+          map[g.id] = g;
+        }
+        for (final g in remoteGuilds) {
+          map[g.id] = g;
+        }
+        _cachedGuilds = map.values.toList()
+          ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+        _guildsStreamController.add(List.from(_cachedGuilds));
+        return _cachedGuilds;
+      }
+    } catch (_) {}
+
+    _guildsStreamController.add(List.from(_cachedGuilds));
+    return _cachedGuilds;
+  }
+
+  static void _upsertGuildToSupabase(GuildModel guild) {
+    unawaited(() async {
+      try {
+        await client.from('guilds').upsert(guild.toSupabaseRow());
+      } catch (_) {}
+    }());
+  }
+
   static GuildModel createGuild({
     required String name,
     required String category,
@@ -786,6 +836,7 @@ class SupabaseService {
 
     _cachedGuilds = [guild, ..._cachedGuilds];
     _guildsStreamController.add(List.from(_cachedGuilds));
+    _upsertGuildToSupabase(guild);
     return guild;
   }
 
@@ -819,6 +870,7 @@ class SupabaseService {
     );
     _cachedGuilds[idx] = updated;
     _guildsStreamController.add(List.from(_cachedGuilds));
+    _upsertGuildToSupabase(updated);
     return updated;
   }
 
@@ -830,6 +882,7 @@ class SupabaseService {
     }).toList();
     _cachedGuilds[idx] = _cachedGuilds[idx].copyWith(members: updatedMembers);
     _guildsStreamController.add(List.from(_cachedGuilds));
+    _upsertGuildToSupabase(_cachedGuilds[idx]);
   }
 
   static GuildAgendaModel addGuildAgenda({
@@ -857,6 +910,7 @@ class SupabaseService {
       agendas: [agenda, ..._cachedGuilds[idx].agendas],
     );
     _guildsStreamController.add(List.from(_cachedGuilds));
+    _upsertGuildToSupabase(_cachedGuilds[idx]);
 
     if (notifyExternal) {
       dispatchExternalNotification(
@@ -883,6 +937,7 @@ class SupabaseService {
     }).toList();
     _cachedGuilds[idx] = _cachedGuilds[idx].copyWith(agendas: updatedAgendas);
     _guildsStreamController.add(List.from(_cachedGuilds));
+    _upsertGuildToSupabase(_cachedGuilds[idx]);
   }
 
   // ==========================================
@@ -978,8 +1033,9 @@ class SupabaseService {
     }());
   }
 
-  /// Tarik data sinkronisasi tambahan (Bot Integrations, Logs, SIAKAD) dari Supabase
+  /// Tarik data sinkronisasi tambahan (Guilds, Bot Integrations, Logs, SIAKAD) dari Supabase
   static Future<void> syncExtrasFromSupabase() async {
+    await getGuilds();
     try {
       final intRows = await client.from('bot_integrations').select();
       if (intRows.isNotEmpty) {
