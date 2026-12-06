@@ -77,7 +77,36 @@ class AiBookingService {
           .toList(),
     };
 
-    // 1. Prioritas utama: Supabase Edge Function `ai-smart-booking`
+    // 1. Prioritas utama: Next.js API Route (Vercel) `/api/ai/smart-booking`
+    final baseUrl = SupabaseConfig.aiWebBaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    String? lastError;
+    if (baseUrl.isNotEmpty) {
+      try {
+        final uri = Uri.parse('$baseUrl/api/ai/smart-booking');
+        final response = await http
+            .post(
+              uri,
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode(payload),
+            )
+            .timeout(const Duration(seconds: 20));
+
+        if (response.statusCode == 200) {
+          final body = jsonDecode(response.body) as Map<String, dynamic>;
+          if (body['success'] == true && body['data'] is Map) {
+            return AiSmartBookingSuggestion.fromJson(
+              Map<String, dynamic>.from(body['data'] as Map),
+            );
+          }
+        } else {
+          lastError = 'Server AI mengembalikan HTTP ${response.statusCode}';
+        }
+      } catch (e) {
+        lastError = e.toString();
+      }
+    }
+
+    // 2. Fallback: Supabase Edge Function `ai-smart-booking`
     try {
       final res = await _supabase.functions
           .invoke('ai-smart-booking', body: payload)
@@ -91,34 +120,11 @@ class AiBookingService {
           );
         }
       }
-    } catch (_) {
-      // Lanjut ke fallback Web API bila tersedia
-    }
-
-    // 2. Fallback opsional: Next.js API Route (Vercel) bila AI_WEB_BASE_URL dikonfigurasi
-    final baseUrl = SupabaseConfig.aiWebBaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
-    if (baseUrl.isNotEmpty) {
-      final uri = Uri.parse('$baseUrl/api/ai/smart-booking');
-      final response = await http
-          .post(
-            uri,
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode(payload),
-          )
-          .timeout(const Duration(seconds: 15));
-
-      if (response.statusCode == 200) {
-        final body = jsonDecode(response.body) as Map<String, dynamic>;
-        if (body['success'] == true && body['data'] is Map) {
-          return AiSmartBookingSuggestion.fromJson(
-            Map<String, dynamic>.from(body['data'] as Map),
-          );
-        }
-      }
-    }
+    } catch (_) {}
 
     throw Exception(
-      'Layanan Gemini AI belum aktif di cloud. Pastikan Edge Function `ai-smart-booking` sudah di-deploy dengan secret GEMINI_API_KEY di Supabase (atau set AI_WEB_BASE_URL saat build APK).',
+      lastError ??
+          'Layanan Gemini AI sedang tidak dapat dijangkau. Periksa koneksi internet Anda lalu coba lagi.',
     );
   }
 }

@@ -13,10 +13,9 @@ class SupabaseConfig {
   static const int desktopCallbackPort = 43823;
   static const String desktopCallbackPath = '/auth-callback';
 
-  /// Opsional: URL produksi Web Vercel (misal https://guildspace.vercel.app)
-  /// sebagai fallback endpoint `/api/ai/smart-booking` bila Edge Function belum di-deploy.
+  /// URL produksi Web Vercel sebagai endpoint `/api/ai/smart-booking` (Google Gemini API)
   static const String aiWebBaseUrl = String.fromEnvironment(
     'AI_WEB_BASE_URL',
-    defaultValue: '',
+    defaultValue: 'https://guild-space-nu.vercel.app',
   );
 }
