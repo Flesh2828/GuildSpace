@@ -11,6 +11,7 @@ import {
   UserRole,
   Guild,
   GuildCategory,
+  GuildMember,
   GuildMemberRole,
   GuildAgenda,
   RoomUnavailability,
@@ -346,9 +347,95 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   }, []);
 
   // Load & sync bot_integrations, external_notification_logs, and academic_schedules from Supabase
+  const mapSupabaseRowToGuild = React.useCallback((r: Record<string, unknown>): Guild => {
+    const id = String(r.id);
+    const createdAt = String(r.created_at || new Date().toISOString());
+    const rawAgendas = r.agendas;
+
+    let agendas: GuildAgenda[] = [];
+    let members: GuildMember[] = [];
+    let createdBy = '';
+
+    if (Array.isArray(rawAgendas)) {
+      agendas = rawAgendas as GuildAgenda[];
+    } else if (rawAgendas && typeof rawAgendas === 'object') {
+      const env = rawAgendas as Record<string, unknown>;
+      if (Array.isArray(env.items)) agendas = env.items as GuildAgenda[];
+      if (Array.isArray(env.members)) members = env.members as GuildMember[];
+      if (env.createdBy) createdBy = String(env.createdBy);
+    }
+
+    if (members.length === 0 && Array.isArray(r.members)) {
+      members = r.members as GuildMember[];
+    }
+
+    if (members.length === 0 && r.leader_name) {
+      members = [
+        {
+          id: `gm-leader-${id}`,
+          guildId: id,
+          userId: createdBy || `leader-${id}`,
+          userName: String(r.leader_name),
+          userEmail: '',
+          role: 'LEADER',
+          joinedAt: createdAt,
+        },
+      ];
+    }
+
+    const validCategories: GuildCategory[] = ['UKM', 'HIMPUNAN', 'KOMUNITAS', 'TIM_PROYEK', 'LAB'];
+    const rawCategory = String(r.category || 'UKM').toUpperCase() as GuildCategory;
+    const category: GuildCategory = validCategories.includes(rawCategory) ? rawCategory : 'UKM';
+
+    return {
+      id,
+      name: String(r.name || 'Guild Kampus'),
+      category,
+      description: String(r.description || ''),
+      inviteCode: String(r.short_code || id.toUpperCase()),
+      discordWebhookUrl: r.discord_channel_name ? String(r.discord_channel_name) : undefined,
+      whatsappGroupId: r.whatsapp_group_name ? String(r.whatsapp_group_name) : undefined,
+      createdBy: createdBy || members[0]?.userId || 'system',
+      createdAt,
+      members,
+      agendas,
+    };
+  }, []);
+
+  const upsertGuildToSupabase = React.useCallback((guild: Guild) => {
+    const leader = guild.members.find((m) => m.role === 'LEADER') || guild.members[0];
+    void supabase
+      .from('guilds')
+      .upsert(
+        {
+          id: guild.id,
+          name: guild.name,
+          short_code: guild.inviteCode,
+          category: guild.category,
+          description: guild.description,
+          leader_name: leader?.userName || '',
+          member_count: guild.members.length,
+          accent_color: '#0d9488',
+          whatsapp_group_name: guild.whatsappGroupId || null,
+          discord_channel_name: guild.discordWebhookUrl || null,
+          agendas: {
+            items: guild.agendas,
+            members: guild.members,
+            createdBy: guild.createdBy,
+          },
+          created_at: guild.createdAt,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'id' }
+      )
+      .then(({ error }) => {
+        if (error) console.warn('Supabase guild upsert error:', error.message);
+      });
+  }, []);
+
   const fetchExtrasFromSupabase = React.useCallback(async () => {
     try {
-      const [intRes, logRes, acadRes] = await Promise.all([
+      const [intRes, logRes, acadRes, guildsRes] = await Promise.all([
         supabase.from('bot_integrations').select('*'),
         supabase
           .from('external_notification_logs')
@@ -359,6 +446,10 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
           .from('academic_schedules')
           .select('*')
           .order('start_time', { ascending: true }),
+        supabase
+          .from('guilds')
+          .select('*')
+          .order('created_at', { ascending: false }),
       ]);
 
       if (!intRes.error && intRes.data && intRes.data.length > 0) {
@@ -425,10 +516,18 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
         StorageService.syncUnavailabilitiesFromRemote(mappedBlocks);
         setUnavailabilities(StorageService.getUnavailabilities());
       }
+
+      if (!guildsRes.error && guildsRes.data && guildsRes.data.length > 0) {
+        const mappedGuilds = guildsRes.data.map((r: Record<string, unknown>) =>
+          mapSupabaseRowToGuild(r)
+        );
+        StorageService.syncGuildsFromRemote(mappedGuilds);
+        setGuilds(StorageService.getGuilds());
+      }
     } catch (e) {
       console.warn('Supabase extras sync skipped:', e);
     }
-  }, []);
+  }, [mapSupabaseRowToGuild]);
 
   const loadProfileFromSupabase = React.useCallback(
     async (authUser: SupabaseAuthUserLike): Promise<User> => {
@@ -481,11 +580,19 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
 
         if (!error && data.session?.user) {
           await loadProfileFromSupabase(data.session.user);
-          await Promise.all([fetchRoomsFromSupabase(), fetchFromSupabase()]);
+          await Promise.all([
+            fetchRoomsFromSupabase(),
+            fetchFromSupabase(),
+            fetchExtrasFromSupabase(),
+          ]);
         } else {
           StorageService.logout();
           setIsAuthenticated(false);
-          await Promise.all([fetchRoomsFromSupabase(), fetchFromSupabase()]);
+          await Promise.all([
+            fetchRoomsFromSupabase(),
+            fetchFromSupabase(),
+            fetchExtrasFromSupabase(),
+          ]);
         }
       } catch {
         if (isMounted) {
@@ -573,6 +680,9 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
         }
       )
       .on('postgres_changes', { event: '*', schema: 'public', table: 'academic_schedules' }, () => {
+        void fetchExtrasFromSupabase();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'guilds' }, () => {
         void fetchExtrasFromSupabase();
       })
       .subscribe();
@@ -873,6 +983,8 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       const r = res.reservation;
       if (linkAgenda) {
         StorageService.linkAgendaReservation(linkAgenda.guildId, linkAgenda.agendaId, r.id, r.roomId);
+        const linkedGuild = StorageService.getGuilds().find((g) => g.id === linkAgenda.guildId);
+        if (linkedGuild) upsertGuildToSupabase(linkedGuild);
       }
       refreshData();
       addToast(`Pengajuan berhasil terkirim! No. ID: ${r.id}`, 'success');
@@ -1135,6 +1247,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   }) => {
     const res = StorageService.createGuild(data, currentUser);
     if (res.success && res.guild) {
+      upsertGuildToSupabase(res.guild);
       refreshData();
       addToast(`Guild "${res.guild.name}" berhasil dibuat! Kode: ${res.guild.inviteCode}`, 'success');
     } else if (res.error) {
@@ -1146,6 +1259,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   const joinGuild = (guildIdOrCode: string) => {
     const res = StorageService.joinGuild(guildIdOrCode, currentUser);
     if (res.success && res.guild) {
+      upsertGuildToSupabase(res.guild);
       refreshData();
       addToast(`Berhasil bergabung ke Guild "${res.guild.name}"!`, 'success');
     } else if (res.error) {
@@ -1157,6 +1271,8 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   const leaveGuild = (guildId: string) => {
     const res = StorageService.leaveGuild(guildId, currentUser.id);
     if (res.success) {
+      const updated = StorageService.getGuilds().find((g) => g.id === guildId);
+      if (updated) upsertGuildToSupabase(updated);
       refreshData();
       addToast('Anda telah keluar dari Guild.', 'info');
     } else if (res.error) {
@@ -1172,6 +1288,8 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   ) => {
     const res = StorageService.updateGuildMemberRole(guildId, targetUserId, newRole);
     if (res.success) {
+      const updated = StorageService.getGuilds().find((g) => g.id === guildId);
+      if (updated) upsertGuildToSupabase(updated);
       refreshData();
       addToast(`Peran anggota berhasil diperbarui menjadi ${newRole}.`, 'success');
     } else if (res.error) {
@@ -1189,6 +1307,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       createdBy: currentUser.id,
     });
     if (res.success && res.agenda && res.guild) {
+      upsertGuildToSupabase(res.guild);
       refreshData();
       addToast(`Agenda "${res.agenda.title}" dibagikan ke anggota ${res.guild.name}.`, 'success');
       if (res.agenda.notifyExternal) {

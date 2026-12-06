@@ -612,6 +612,17 @@ export const StorageService = {
   // ==========================================
   getGuilds: (): Guild[] => safeGet<Guild[]>(STORAGE_KEYS.GUILDS, INITIAL_GUILDS),
 
+  syncGuildsFromRemote: (remoteGuilds: Guild[]): void => {
+    if (remoteGuilds.length === 0) return;
+    const map = new Map<string, Guild>();
+    INITIAL_GUILDS.forEach((g) => map.set(g.id, g));
+    remoteGuilds.forEach((g) => map.set(g.id, g));
+    const merged = Array.from(map.values()).sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+    safeSet(STORAGE_KEYS.GUILDS, merged);
+  },
+
   createGuild: (
     data: {
       name: string;
