@@ -157,12 +157,12 @@ export const DocsView = () => {
     <div className="space-y-6 animate-in fade-in duration-300">
       {/* Title */}
       <div>
-        <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight">
+        <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
           Pusat Dokumentasi Sistem (Docs Hub)
         </h1>
-        <p className="text-xs sm:text-sm text-slate-500 mt-1">
+        <p className="text-xs sm:text-sm text-slate-600 mt-1">
           Seluruh 15 file dokumentasi spesifikasi teknis dan produk tersimpan rapi di direktori{' '}
-          <code className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono text-indigo-600">
+          <code className="px-1.5 py-0.5 rounded-md bg-brand-mint font-mono text-brand-tealDark font-bold">
             guildspace/docs/
           </code>
         </p>
@@ -171,12 +171,12 @@ export const DocsView = () => {
       {/* 2-Column Docs Browser */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left Column: Document List Navigation */}
-        <div className="p-4 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-sm space-y-3">
-          <div className="flex items-center justify-between px-2 pb-2 border-b border-slate-100 dark:border-slate-800">
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
+        <div className="p-4 rounded-[24px] glass-card space-y-3">
+          <div className="flex items-center justify-between px-2 pb-2 border-b border-slate-200/70">
+            <span className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
               Daftar Dokumen
             </span>
-            <span className="text-[11px] px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-bold">
+            <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-brand-mint text-brand-tealDark font-bold font-mono">
               15 Berkas
             </span>
           </div>
@@ -191,8 +191,8 @@ export const DocsView = () => {
                   onClick={() => setActiveDoc(doc)}
                   className={`w-full text-left p-3 rounded-2xl text-xs transition-all flex items-start gap-3 ${
                     isSelected
-                      ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/25'
-                      : 'hover:bg-slate-50 dark:hover:bg-slate-800/60 text-slate-700 dark:text-slate-300'
+                      ? 'btn-teal text-white'
+                      : 'hover:bg-white/75 text-slate-700'
                   }`}
                 >
                   <div className="mt-0.5 flex-shrink-0">{doc.icon}</div>
@@ -200,12 +200,12 @@ export const DocsView = () => {
                     <div className="flex items-center justify-between gap-1">
                       <span className="font-bold truncate">{doc.name}</span>
                       <span
-                        className={`text-[9px] px-1.5 py-0.2 rounded font-semibold ${
+                        className={`text-[9px] px-1.5 py-0.2 rounded font-bold ${
                           isSelected
-                            ? 'bg-white/20 text-white'
+                            ? 'bg-white/25 text-white'
                             : doc.category === 'Disarankan'
-                            ? 'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/40 dark:text-indigo-400'
-                            : 'bg-slate-100 text-slate-500 dark:bg-slate-800'
+                            ? 'bg-brand-mint text-brand-tealDark'
+                            : 'glass-pill text-slate-600'
                         }`}
                       >
                         {doc.category}
@@ -213,7 +213,7 @@ export const DocsView = () => {
                     </div>
                     <p
                       className={`text-[10px] mt-0.5 line-clamp-1 ${
-                        isSelected ? 'text-indigo-100' : 'text-slate-400'
+                        isSelected ? 'text-teal-50' : 'text-slate-500'
                       }`}
                     >
                       {doc.summary}
@@ -226,53 +226,52 @@ export const DocsView = () => {
         </div>
 
         {/* Right Column: Document Details Card */}
-        <div className="lg:col-span-2 p-6 sm:p-8 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-sm space-y-6 flex flex-col justify-between">
+        <div className="lg:col-span-2 p-6 sm:p-8 rounded-[24px] glass-card space-y-6 flex flex-col justify-between">
           <div className="space-y-4">
             <div className="flex items-center gap-3">
-              <div className="p-3 rounded-2xl bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600">
+              <div className="p-3 rounded-2xl bg-brand-mint text-brand-tealDark">
                 {activeDoc.icon}
               </div>
               <div>
-                <span className="text-[10px] uppercase font-bold tracking-wider text-indigo-500">
+                <span className="text-[10px] uppercase font-extrabold tracking-wider text-brand-teal">
                   {activeDoc.category}
                 </span>
-                <h2 className="text-xl font-black text-slate-900 dark:text-white">
-                  {activeDoc.name}
-                </h2>
+                <h2 className="text-xl font-extrabold text-slate-900">{activeDoc.name}</h2>
               </div>
             </div>
 
-            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-700/60 text-xs text-slate-600 dark:text-slate-300 space-y-2">
-              <span className="font-bold text-slate-800 dark:text-slate-200 block">
-                Ringkasan Isi Dokumen:
-              </span>
+            <div className="p-4 rounded-2xl glass-pill text-xs text-slate-700 space-y-2">
+              <span className="font-extrabold text-slate-900 block">Ringkasan Isi Dokumen:</span>
               <p className="leading-relaxed">{activeDoc.summary}</p>
             </div>
 
             <div className="space-y-2 text-xs">
-              <span className="font-bold text-slate-700 dark:text-slate-300 block">
+              <span className="font-extrabold text-slate-800 block">
                 Lokasi File Fisik di Repositori:
               </span>
-              <div className="p-3 rounded-xl bg-slate-900 text-slate-100 font-mono text-xs flex items-center justify-between">
+              <div className="p-3.5 rounded-2xl bg-slate-900 text-slate-100 font-mono text-xs flex items-center justify-between">
                 <span>{activeDoc.path}</span>
-                <span className="text-emerald-400 text-[10px]">Tersedia (Ready)</span>
+                <span className="text-emerald-400 text-[10px] font-bold">Tersedia (Ready)</span>
               </div>
             </div>
 
-            <div className="p-4 rounded-2xl bg-indigo-50/50 dark:bg-indigo-950/20 border border-indigo-100 dark:border-indigo-900/40 text-xs text-slate-600 dark:text-slate-400 space-y-2">
-              <h4 className="font-bold text-indigo-950 dark:text-indigo-200 flex items-center gap-1.5">
-                <CheckSquare className="w-4 h-4 text-indigo-600" />
-                Kesesuaian dengan Dokumen Panduan & PRD:
+            <div className="p-4 rounded-2xl bg-teal-50/75 border border-teal-200/80 border-l-4 border-l-brand-teal text-xs text-slate-700 space-y-2">
+              <h4 className="font-extrabold text-brand-tealDark flex items-center gap-1.5">
+                <CheckSquare className="w-4 h-4 text-brand-teal" />
+                Kesesuaian dengan Dokumen Panduan, UI_AUDIT_SPEC &amp; DESIGN.md:
               </h4>
               <p className="leading-relaxed text-[11px]">
-                Dokumen ini disusun mengikuti kaidah teknis yang tertuang dalam dokumen resmi <strong>GuildSpace Product Requirements Document (PRD v1.0)</strong> dan panduan <strong>Technology & Programming Languages</strong>.
+                Dokumen ini disusun mengikuti kaidah teknis pada{' '}
+                <strong>GuildSpace PRD v1.0</strong>,{' '}
+                <strong>UI_AUDIT_SPEC.md</strong>, dan spesifikasi{' '}
+                <strong>Frosted Light Glassmorphism (DESIGN.md v3.2)</strong>.
               </p>
             </div>
           </div>
 
-          <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-slate-400">
-            <span>Dibuat dalam format GitHub Markdown standar</span>
-            <span className="font-semibold text-slate-600 dark:text-slate-300">GuildSpace Docs v1.0</span>
+          <div className="pt-4 border-t border-slate-200/70 flex items-center justify-between text-xs text-slate-500">
+            <span>Format GitHub Markdown standar</span>
+            <span className="font-bold text-brand-tealDark">GuildSpace Docs v3.2</span>
           </div>
         </div>
       </div>

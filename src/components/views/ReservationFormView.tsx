@@ -1,10 +1,19 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useApp } from '@/context/AppContext';
-import { Room } from '@/types';
 import { StorageService } from '@/lib/storage';
-import { evaluateGuildSpaceMl } from '@/lib/mlEngine';
+import {
+  evaluateGuildSpaceMl,
+  evaluateGuildSpaceMlAsync,
+  extractMlReservationFields,
+  GuildSpaceMlBundle,
+} from '@/lib/mlEngine';
+import {
+  MlSmartApprovalBadge,
+  MlEnergyOccupancyCard,
+  MlNoShowBanner,
+} from '@/components/MlWidgets';
 import {
   Calendar,
   Clock,
@@ -14,589 +23,720 @@ import {
   CheckCircle2,
   AlertTriangle,
   Send,
-  HelpCircle,
+  UploadCloud,
+  Paperclip,
+  X,
   Sparkles,
-  Cpu,
-  Zap,
-  ShieldCheck,
-  TrendingUp,
+  MapPin,
 } from 'lucide-react';
 
 export const ReservationFormView = () => {
-  const { currentUser, rooms, selectedRoomForBooking, setSelectedRoomForBooking, createReservation, setActiveTab } = useApp();
+  const {
+    currentUser,
+    rooms,
+    reservations,
+    selectedRoomForBooking,
+    setSelectedRoomForBooking,
+    bookingSlotPrefill,
+    setBookingSlotPrefill,
+    uploadBookingDocument,
+    createReservation,
+    setActiveTab,
+    addToast,
+  } = useApp();
 
-  // Selected Room
   const [roomId, setRoomId] = useState<string>(
-    selectedRoomForBooking?.id || rooms[0]?.id || ''
+    selectedRoomForBooking?.id || rooms.find((r) => r.status === 'ACTIVE')?.id || rooms[0]?.id || ''
   );
 
-  // Form Fields
   const [userName, setUserName] = useState(currentUser.name || '');
   const [organization, setOrganization] = useState(currentUser.department || '');
   const [date, setDate] = useState(() => {
+    if (bookingSlotPrefill?.date) return bookingSlotPrefill.date;
     const tomorrow = new Date();
     tomorrow.setDate(tomorrow.getDate() + 1);
     return tomorrow.toISOString().split('T')[0];
   });
-  const [startTime, setStartTime] = useState('09:00');
-  const [endTime, setEndTime] = useState('11:00');
+  const [startTime, setStartTime] = useState(bookingSlotPrefill?.startTime || '09:00');
+  const [endTime, setEndTime] = useState(bookingSlotPrefill?.endTime || '11:00');
   const [participantCount, setParticipantCount] = useState<number>(30);
-  const [purpose, setPurpose] = useState('');
+  const [purpose, setPurpose] = useState(bookingSlotPrefill?.purpose || '');
+  const [linkedGuildId, setLinkedGuildId] = useState<string | undefined>(bookingSlotPrefill?.guildId);
+  const [linkedAgendaId, setLinkedAgendaId] = useState<string | undefined>(bookingSlotPrefill?.agendaId);
   const [additionalFacilities, setAdditionalFacilities] = useState('');
   const [notes, setNotes] = useState('');
 
-  // Keep userName & organization synced if current user switches
+  // Document attachment state (Supabase Storage parity with Flutter file_picker)
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [attachedFile, setAttachedFile] = useState<File | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Sync user & prefilled room/slot
   useEffect(() => {
     setUserName(currentUser.name);
     setOrganization(currentUser.department);
   }, [currentUser]);
 
-  // Keep roomId synced if selectedRoomForBooking was set from another screen
   useEffect(() => {
     if (selectedRoomForBooking) {
       setRoomId(selectedRoomForBooking.id);
     }
   }, [selectedRoomForBooking]);
 
+  useEffect(() => {
+    if (bookingSlotPrefill) {
+      setDate(bookingSlotPrefill.date);
+      setStartTime(bookingSlotPrefill.startTime);
+      setEndTime(bookingSlotPrefill.endTime);
+      if (bookingSlotPrefill.purpose) setPurpose(bookingSlotPrefill.purpose);
+      if (bookingSlotPrefill.organization) setOrganization(bookingSlotPrefill.organization);
+      if (bookingSlotPrefill.guildId) setLinkedGuildId(bookingSlotPrefill.guildId);
+      if (bookingSlotPrefill.agendaId) setLinkedAgendaId(bookingSlotPrefill.agendaId);
+      setBookingSlotPrefill(null);
+    }
+  }, [bookingSlotPrefill, setBookingSlotPrefill]);
+
   const selectedRoom = useMemo(() => {
     return rooms.find((r) => r.id === roomId) || rooms[0];
   }, [rooms, roomId]);
 
-  // Real-time conflict & validation check
-  const validationStatus = useMemo(() => {
-    if (!selectedRoom) return { isValid: false, message: 'Pilih ruangan terlebih dahulu.' };
+  const pastNoShowCount = useMemo(() => {
+    return reservations.filter(
+      (r) => r.userId === currentUser.id && r.status === 'CANCELLED_GHOST'
+    ).length;
+  }, [reservations, currentUser.id]);
 
-    // Capacity validation
+  const durationMinutes = useMemo(() => {
+    try {
+      const [sH, sM] = startTime.split(':').map(Number);
+      const [eH, eM] = endTime.split(':').map(Number);
+      const diff = eH * 60 + eM - (sH * 60 + sM);
+      return diff > 0 ? diff : 60;
+    } catch {
+      return 120;
+    }
+  }, [startTime, endTime]);
+
+  const durationHours = Number((durationMinutes / 60).toFixed(2));
+
+  // Real-time Progressive Conflict & Capacity Validation (DESIGN.md Section 5.5)
+  const validationStatus = useMemo(() => {
+    if (!selectedRoom) {
+      return {
+        isValid: false,
+        type: 'ERROR' as const,
+        message: 'Pilih ruangan terlebih dahulu.',
+        alternativeSlots: [] as { startTime: string; endTime: string }[],
+      };
+    }
+
+    if (selectedRoom.status !== 'ACTIVE') {
+      return {
+        isValid: false,
+        type: 'ERROR' as const,
+        message: `Ruangan sedang berstatus ${selectedRoom.status} dan tidak dapat dipesan.`,
+        alternativeSlots: [],
+      };
+    }
+
     if (participantCount > selectedRoom.capacity) {
       return {
         isValid: false,
-        type: 'ERROR',
+        type: 'CAPACITY' as const,
         message: `Jumlah peserta (${participantCount}) melebihi daya tampung ${selectedRoom.name} (Maksimal: ${selectedRoom.capacity} orang).`,
+        alternativeSlots: [],
       };
     }
 
     if (participantCount <= 0) {
       return {
         isValid: false,
-        type: 'ERROR',
+        type: 'ERROR' as const,
         message: 'Jumlah peserta harus minimal 1 orang.',
+        alternativeSlots: [],
       };
     }
 
-    // Time validation
-    const startHourInt = parseInt(startTime.split(':')[0], 10);
-    const endHourInt = parseInt(endTime.split(':')[0], 10);
-    const startMinInt = parseInt(startTime.split(':')[1], 10);
-    const endMinInt = parseInt(endTime.split(':')[1], 10);
-
-    const startTotal = startHourInt * 60 + startMinInt;
-    const endTotal = endHourInt * 60 + endMinInt;
+    const [sH, sM] = startTime.split(':').map(Number);
+    const [eH, eM] = endTime.split(':').map(Number);
+    const startTotal = sH * 60 + sM;
+    const endTotal = eH * 60 + eM;
 
     if (endTotal <= startTotal) {
       return {
         isValid: false,
-        type: 'ERROR',
+        type: 'ERROR' as const,
         message: 'Waktu selesai harus lebih besar dari waktu mulai.',
+        alternativeSlots: [],
       };
     }
 
-    // Operational hours check
-    const openParts = selectedRoom.openingHour.split(':');
-    const closeParts = selectedRoom.closingHour.split(':');
-    const roomOpenTotal = parseInt(openParts[0], 10) * 60 + parseInt(openParts[1], 10);
-    const roomCloseTotal = parseInt(closeParts[0], 10) * 60 + parseInt(closeParts[1], 10);
+    const [oH, oM] = selectedRoom.openingHour.split(':').map(Number);
+    const [cH, cM] = selectedRoom.closingHour.split(':').map(Number);
+    const roomOpenTotal = oH * 60 + oM;
+    const roomCloseTotal = cH * 60 + cM;
 
     if (startTotal < roomOpenTotal || endTotal > roomCloseTotal) {
       return {
         isValid: false,
-        type: 'ERROR',
+        type: 'OPERATIONAL' as const,
         message: `Pengajuan harus berada dalam jam operasional ruangan (${selectedRoom.openingHour} - ${selectedRoom.closingHour} WIB).`,
+        alternativeSlots: StorageService.findAlternativeSlots(
+          selectedRoom.id,
+          date,
+          Math.max(60, durationMinutes),
+          selectedRoom.openingHour,
+          selectedRoom.closingHour
+        ),
       };
     }
 
-    // Interval overlap conflict check
     const startIso = `${date}T${startTime}:00.000Z`;
     const endIso = `${date}T${endTime}:00.000Z`;
-
     const conflict = StorageService.findConflicts(selectedRoom.id, startIso, endIso);
+
     if (conflict.hasConflict) {
+      const alternatives = StorageService.findAlternativeSlots(
+        selectedRoom.id,
+        date,
+        durationMinutes,
+        selectedRoom.openingHour,
+        selectedRoom.closingHour
+      );
       return {
         isValid: false,
-        type: 'CONFLICT',
-        message: `Jadwal bentrok dengan reservasi yang telah disetujui: "${conflict.conflictingBooking?.purpose}" (${conflict.conflictingBooking?.userName}). Silakan pilih jam atau ruangan lain.`,
+        type: 'CONFLICT' as const,
+        message: conflict.conflictingAcademicBlock
+          ? `Slot ${startTime} - ${endTime} terkunci jadwal kuliah SIAKAD/Sarpras: "${conflict.conflictingAcademicBlock.reason}".`
+          : `Slot ${startTime} - ${endTime} bentrok dengan "${conflict.conflictingBooking?.purpose}" (${conflict.conflictingBooking?.userName}).`,
+        alternativeSlots: alternatives,
       };
     }
 
     return {
       isValid: true,
-      type: 'SUCCESS',
+      type: 'SUCCESS' as const,
       message: 'Jadwal dan kapasitas valid! Slot waktu tersedia dan siap diajukan.',
+      alternativeSlots: [],
     };
-  }, [selectedRoom, participantCount, date, startTime, endTime]);
+  }, [selectedRoom, participantCount, date, startTime, endTime, durationMinutes]);
 
-  const durationHours = useMemo(() => {
-    try {
-      const [sH, sM] = startTime.split(':').map(Number);
-      const [eH, eM] = endTime.split(':').map(Number);
-      const diff = (eH * 60 + eM) - (sH * 60 + sM);
-      return diff > 0 ? diff / 60 : 1;
-    } catch {
-      return 2;
-    }
-  }, [startTime, endTime]);
-
-  const mlPrediction = useMemo(() => {
-    return evaluateGuildSpaceMl({
+  // Synchronous local baseline + debounced async Edge Function `ml-inference` (450ms, parity with Flutter BookingMlController)
+  const localMlBaseline = useMemo(
+    () =>
+      evaluateGuildSpaceMl({
+        roomId: selectedRoom?.id,
+        roomName: selectedRoom?.name,
+        roomType: selectedRoom?.roomType,
+        purpose,
+        participantCount,
+        capacity: selectedRoom?.capacity || 30,
+        durationHours,
+        userRole: currentUser.role,
+        pastNoShowCount,
+        roomFacilities: selectedRoom?.facilities || [],
+        hasScheduleConflict: validationStatus.type === 'CONFLICT',
+        notes,
+      }),
+    [
+      selectedRoom,
       purpose,
       participantCount,
-      capacity: selectedRoom?.capacity || 30,
       durationHours,
-      userRole: currentUser.role,
-      pastNoShowCount: 0,
-      roomFacilities: selectedRoom?.facilities || [],
-      hasScheduleConflict: validationStatus.type === 'CONFLICT',
-    });
-  }, [purpose, participantCount, selectedRoom, durationHours, currentUser.role, validationStatus.type]);
+      currentUser.role,
+      pastNoShowCount,
+      validationStatus.type,
+      notes,
+    ]
+  );
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const [mlBundle, setMlBundle] = useState<GuildSpaceMlBundle>(localMlBaseline);
+  const [isMlLoading, setIsMlLoading] = useState(false);
 
+  useEffect(() => {
+    setMlBundle(localMlBaseline);
     if (!purpose.trim()) {
-      alert('Tujuan penggunaan ruangan wajib diisi!');
+      setIsMlLoading(false);
       return;
     }
 
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setIsMlLoading(true);
+      try {
+        const result = await evaluateGuildSpaceMlAsync({
+          roomId: selectedRoom?.id,
+          roomName: selectedRoom?.name,
+          roomType: selectedRoom?.roomType,
+          purpose,
+          participantCount,
+          capacity: selectedRoom?.capacity || 30,
+          durationHours,
+          userRole: currentUser.role,
+          pastNoShowCount,
+          roomFacilities: selectedRoom?.facilities || [],
+          hasScheduleConflict: validationStatus.type === 'CONFLICT',
+          notes,
+        });
+        if (!cancelled) {
+          setMlBundle(result);
+        }
+      } finally {
+        if (!cancelled) setIsMlLoading(false);
+      }
+    }, 450);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [
+    localMlBaseline,
+    selectedRoom,
+    purpose,
+    participantCount,
+    durationHours,
+    currentUser.role,
+    pastNoShowCount,
+    validationStatus.type,
+    notes,
+  ]);
+
+  const handleFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      addToast('Ukuran berkas maksimal 10 MB.', 'error');
+      return;
+    }
+    setAttachedFile(file);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedRoom) return;
+    if (!purpose.trim()) {
+      addToast('Tujuan penggunaan ruangan wajib diisi!', 'error');
+      return;
+    }
     if (!validationStatus.isValid) {
-      alert(`Validasi gagal: ${validationStatus.message}`);
+      addToast(`Validasi gagal: ${validationStatus.message}`, 'error');
       return;
     }
 
-    const startIso = `${date}T${startTime}:00.000Z`;
-    const endIso = `${date}T${endTime}:00.000Z`;
+    setIsSubmitting(true);
+    try {
+      let attachmentUrl: string | undefined;
+      let attachmentFileName: string | undefined;
 
-    const result = createReservation({
-      userId: currentUser.id,
-      roomId: selectedRoom.id,
-      userName,
-      organization,
-      startTime: startIso,
-      endTime: endIso,
-      purpose,
-      participantCount,
-      additionalFacilities: additionalFacilities.trim() || undefined,
-      notes: notes.trim() || undefined,
-    });
+      if (attachedFile) {
+        const uploaded = await uploadBookingDocument(attachedFile);
+        attachmentUrl = uploaded.url;
+        attachmentFileName = uploaded.fileName;
+      }
 
-    if (result.success) {
-      // Clear specific fields
-      setPurpose('');
-      setAdditionalFacilities('');
-      setNotes('');
-      // Navigate to My Bookings
-      setActiveTab('my_bookings');
+      const startIso = `${date}T${startTime}:00.000Z`;
+      const endIso = `${date}T${endTime}:00.000Z`;
+      const combinedNotes = [
+        notes.trim(),
+        attachmentFileName ? `[Lampiran: ${attachmentFileName}]` : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+
+      const mlFields = extractMlReservationFields(mlBundle);
+
+      const result = createReservation(
+        {
+          userId: currentUser.id,
+          roomId: selectedRoom.id,
+          guildId: linkedGuildId,
+          userName,
+          organization,
+          startTime: startIso,
+          endTime: endIso,
+          purpose: purpose.trim(),
+          participantCount,
+          additionalFacilities: additionalFacilities.trim() || undefined,
+          notes: combinedNotes || undefined,
+          attachmentUrl,
+          attachmentFileName,
+          ...mlFields,
+        },
+        linkedGuildId && linkedAgendaId
+          ? { guildId: linkedGuildId, agendaId: linkedAgendaId }
+          : undefined
+      );
+
+      if (result.success) {
+        setPurpose('');
+        setAdditionalFacilities('');
+        setNotes('');
+        setAttachedFile(null);
+        setSelectedRoomForBooking(null);
+        setActiveTab('my_bookings');
+      }
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
   return (
-    <div className="space-y-6 max-w-4xl mx-auto animate-in fade-in duration-300">
+    <div className="space-y-6">
       {/* Header */}
-      <div>
-        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 text-xs font-semibold mb-2">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
+            Formulir Pengajuan Reservasi Ruangan
+          </h1>
+          <p className="text-xs sm:text-sm text-slate-600 mt-1">
+            Dilengkapi validasi bentrok progresif, unggah surat izin cloud, dan Decision Intelligence AI.
+          </p>
+        </div>
+        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-brand-mint text-brand-tealDark text-xs font-extrabold border border-teal-200/80 self-start sm:self-auto">
           <Sparkles className="w-3.5 h-3.5" />
-          Formulir Pengajuan Terstandarisasi
-        </div>
-        <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight">
-          Formulir Reservasi Ruangan
-        </h1>
-        <p className="text-xs sm:text-sm text-slate-500 mt-1">
-          Lengkapi formulir di bawah ini dengan akurat. Pengajuan akan segera diproses oleh Administrator Sarana & Prasarana.
-        </p>
+          Edge ML + Supabase Sync
+        </span>
       </div>
 
-      {/* Real-time Validation / Conflict Alert Banner */}
-      <div
-        className={`p-4 rounded-2xl border text-xs sm:text-sm flex items-start gap-3 transition-all duration-200 ${
-          validationStatus.type === 'SUCCESS'
-            ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 text-emerald-800 dark:text-emerald-200'
-            : validationStatus.type === 'CONFLICT'
-            ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-300 text-rose-800 dark:text-rose-200'
-            : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 text-amber-800 dark:text-amber-200'
-        }`}
-      >
-        <div className="mt-0.5">
-          {validationStatus.type === 'SUCCESS' && <CheckCircle2 className="w-5 h-5 text-emerald-600 flex-shrink-0" />}
-          {validationStatus.type === 'CONFLICT' && <AlertTriangle className="w-5 h-5 text-rose-600 flex-shrink-0 animate-bounce" />}
-          {validationStatus.type === 'ERROR' && <HelpCircle className="w-5 h-5 text-amber-600 flex-shrink-0" />}
-        </div>
-        <div>
-          <h4 className="font-bold">
-            {validationStatus.type === 'SUCCESS' && 'Status Slot: Tersedia'}
-            {validationStatus.type === 'CONFLICT' && 'Peringatan: Bentrok Jadwal Terdeteksi!'}
-            {validationStatus.type === 'ERROR' && 'Koreksi Data Diperlukan'}
-          </h4>
-          <p className="mt-0.5 leading-relaxed">{validationStatus.message}</p>
-        </div>
-      </div>
-
-      {/* Main Form */}
-      <form onSubmit={handleSubmit} className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 shadow-sm p-6 sm:p-8 space-y-6">
-        {/* Section 1: Identitas Pemesan */}
-        <div>
-          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">
-            1. Identitas Pemesan
-          </h3>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                Nama Lengkap Pemesan <span className="text-rose-500">*</span>
-              </label>
-              <input
-                type="text"
-                required
-                value={userName}
-                onChange={(e) => setUserName(e.target.value)}
-                placeholder="Masukkan nama lengkap"
-                className="w-full px-3.5 py-2.5 text-xs rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left 7 Cols: Glass Booking Form */}
+        <form onSubmit={handleSubmit} className="lg:col-span-7 space-y-5">
+          {/* Selected Room Compact Glass Preview */}
+          {selectedRoom && (
+            <div className="glass-card rounded-[22px] p-4 flex items-center gap-4 border-l-4 border-l-brand-teal">
+              <img
+                src={selectedRoom.imageUrl}
+                alt={selectedRoom.name}
+                className="w-16 h-16 rounded-2xl object-cover flex-shrink-0 shadow-sm"
               />
+              <div className="min-w-0 flex-1">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-brand-tealDark flex items-center gap-1">
+                  <MapPin className="w-3 h-3" />
+                  {selectedRoom.building} • Lt. {selectedRoom.floor}
+                </span>
+                <h3 className="text-sm font-extrabold text-slate-900 truncate">
+                  {selectedRoom.name}
+                </h3>
+                <p className="text-[11px] font-mono text-slate-600 tabular-nums mt-0.5">
+                  Kapasitas Maks: {selectedRoom.capacity} Kursi • {selectedRoom.openingHour} -{' '}
+                  {selectedRoom.closingHour} WIB
+                </p>
+              </div>
             </div>
+          )}
 
+          {/* Main Form Glass Container */}
+          <div className="glass-card rounded-[24px] p-5 sm:p-6 space-y-5">
+            {/* Room Picker */}
             <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                Unit / Organisasi / Lembaga <span className="text-rose-500">*</span>
-              </label>
-              <input
-                type="text"
-                required
-                value={organization}
-                onChange={(e) => setOrganization(e.target.value)}
-                placeholder="Contoh: BEM Univ, Himpunan, Prodi TI"
-                className="w-full px-3.5 py-2.5 text-xs rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Section 2: Pilihan Ruangan & Waktu */}
-        <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">
-            2. Ruangan & Waktu Penggunaan
-          </h3>
-
-          <div className="space-y-4">
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center justify-between">
-                <span>Pilih Ruangan <span className="text-rose-500">*</span></span>
-                {selectedRoom && (
-                  <span className="text-[11px] text-indigo-600 font-semibold">
-                    Daya Tampung: {selectedRoom.capacity} Peserta ({selectedRoom.building})
-                  </span>
-                )}
+              <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                <Building className="w-3.5 h-3.5 text-brand-teal" />
+                Pilih Ruangan *
               </label>
               <select
                 value={roomId}
-                onChange={(e) => {
-                  setRoomId(e.target.value);
-                  const found = rooms.find((r) => r.id === e.target.value);
-                  if (found) setSelectedRoomForBooking(found);
-                }}
-                className="w-full px-3.5 py-2.5 text-xs font-semibold rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                onChange={(e) => setRoomId(e.target.value)}
+                className="w-full px-3.5 py-2.5 text-xs font-bold rounded-2xl glass-input text-slate-900"
               >
-                {rooms.map((room) => (
-                  <option key={room.id} value={room.id}>
-                    {room.name} — {room.building} (Kapasitas: {room.capacity} org | Jam: {room.openingHour}-{room.closingHour})
+                {rooms.map((r) => (
+                  <option key={r.id} value={r.id} disabled={r.status !== 'ACTIVE'}>
+                    {r.name} — {r.building} (Maks {r.capacity} org)
+                    {r.status !== 'ACTIVE' ? ` [${r.status}]` : ''}
                   </option>
                 ))}
               </select>
             </div>
 
+            {/* Identity */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-700">Nama Penanggung Jawab *</label>
+                <input
+                  type="text"
+                  required
+                  value={userName}
+                  onChange={(e) => setUserName(e.target.value)}
+                  className="w-full px-3.5 py-2.5 text-xs rounded-2xl glass-input text-slate-900 font-medium"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-700">
+                  Organisasi / Unit / Prodi *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={organization}
+                  onChange={(e) => setOrganization(e.target.value)}
+                  className="w-full px-3.5 py-2.5 text-xs rounded-2xl glass-input text-slate-900 font-medium"
+                />
+              </div>
+            </div>
+
+            {/* Schedule */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                  Tanggal Pemakaian <span className="text-rose-500">*</span>
+                <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                  <Calendar className="w-3.5 h-3.5 text-brand-teal" />
+                  Tanggal *
                 </label>
                 <input
                   type="date"
                   required
                   value={date}
                   onChange={(e) => setDate(e.target.value)}
-                  className="w-full px-3.5 py-2.5 text-xs rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full px-3 py-2.5 text-xs font-mono font-bold rounded-2xl glass-input text-slate-900"
                 />
               </div>
-
               <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                  Jam Mulai <span className="text-rose-500">*</span>
+                <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 text-brand-teal" />
+                  Jam Mulai *
                 </label>
-                <select
+                <input
+                  type="time"
+                  required
                   value={startTime}
                   onChange={(e) => setStartTime(e.target.value)}
-                  className="w-full px-3.5 py-2.5 text-xs rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                >
-                  {['08:00', '08:30', '09:00', '09:30', '10:00', '10:30', '11:00', '11:30', '12:00', '13:00', '13:30', '14:00', '14:30', '15:00', '15:30', '16:00', '16:30'].map((t) => (
-                    <option key={t} value={t}>{t} WIB</option>
-                  ))}
-                </select>
+                  className="w-full px-3 py-2.5 text-xs font-mono font-bold rounded-2xl glass-input text-slate-900"
+                />
               </div>
-
               <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                  Jam Selesai <span className="text-rose-500">*</span>
+                <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 text-brand-teal" />
+                  Jam Selesai *
                 </label>
-                <select
+                <input
+                  type="time"
+                  required
                   value={endTime}
                   onChange={(e) => setEndTime(e.target.value)}
-                  className="w-full px-3.5 py-2.5 text-xs rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                >
-                  {['09:00', '09:30', '10:00', '10:30', '11:00', '11:30', '12:00', '12:30', '13:00', '14:00', '14:30', '15:00', '15:30', '16:00', '16:30', '17:00', '17:30', '18:00'].map((t) => (
-                    <option key={t} value={t}>{t} WIB</option>
-                  ))}
-                </select>
+                  className="w-full px-3 py-2.5 text-xs font-mono font-bold rounded-2xl glass-input text-slate-900"
+                />
               </div>
             </div>
-          </div>
-        </div>
 
-        {/* Section 3: Detail Kegiatan & Kebutuhan */}
-        <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">
-            3. Rincian Kegiatan & Kapasitas
-          </h3>
+            {/* Progressive Conflict Validation Banner (DESIGN.md Section 5.5) */}
+            <div
+              className={`p-4 rounded-2xl border-l-[6px] text-xs space-y-2.5 transition-all ${
+                validationStatus.isValid
+                  ? 'bg-emerald-50/85 border border-emerald-200 border-l-emerald-500 text-emerald-900'
+                  : validationStatus.type === 'CONFLICT'
+                  ? 'bg-rose-50/90 border border-rose-200 border-l-rose-600 text-rose-900'
+                  : 'bg-amber-50/90 border border-amber-200 border-l-amber-600 text-amber-950'
+              }`}
+            >
+              <div className="flex items-start gap-2.5">
+                {validationStatus.isValid ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 mt-0.5 flex-shrink-0" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 text-rose-600 mt-0.5 flex-shrink-0" />
+                )}
+                <div>
+                  <p className="font-extrabold">
+                    {validationStatus.isValid
+                      ? 'Validasi Slot Berhasil'
+                      : validationStatus.type === 'CONFLICT'
+                      ? 'Interval Bentrok Terdeteksi'
+                      : 'Periksa Parameter Pengajuan'}
+                  </p>
+                  <p className="text-[11px] leading-relaxed mt-0.5">{validationStatus.message}</p>
+                </div>
+              </div>
 
-          <div className="space-y-4">
+              {/* 1-Tap Alternative Slot Suggestions */}
+              {validationStatus.alternativeSlots.length > 0 && (
+                <div className="pt-1 space-y-1.5">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600 block">
+                    Saran Slot Alternatif Terdekat (1-Klik Pilih):
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    {validationStatus.alternativeSlots.map((slot) => (
+                      <button
+                        key={`${slot.startTime}-${slot.endTime}`}
+                        type="button"
+                        onClick={() => {
+                          setStartTime(slot.startTime);
+                          setEndTime(slot.endTime);
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-white hover:bg-emerald-600 hover:text-white text-emerald-800 border border-emerald-300 font-mono font-bold text-[11px] transition-colors shadow-sm"
+                      >
+                        ✓ {slot.startTime} - {slot.endTime} (Tersedia)
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Participants & Purpose */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className="sm:col-span-1 space-y-1.5">
-                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                  Jumlah Peserta <span className="text-rose-500">*</span>
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                  <Users className="w-3.5 h-3.5 text-brand-teal" />
+                  Jumlah Peserta *
                 </label>
                 <input
                   type="number"
-                  required
                   min={1}
-                  max={selectedRoom?.capacity || 500}
+                  required
                   value={participantCount}
-                  onChange={(e) => setParticipantCount(parseInt(e.target.value, 10) || 0)}
-                  className="w-full px-3.5 py-2.5 text-xs rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  onChange={(e) => setParticipantCount(parseInt(e.target.value, 10) || 1)}
+                  className="w-full px-3.5 py-2.5 text-xs font-mono font-bold rounded-2xl glass-input text-slate-900"
                 />
+                {selectedRoom && (
+                  <p className="text-[10px] text-slate-500 font-mono">
+                    Rasio isi: {Math.round((participantCount / selectedRoom.capacity) * 100)}% dari{' '}
+                    {selectedRoom.capacity}
+                  </p>
+                )}
               </div>
 
               <div className="sm:col-span-2 space-y-1.5">
-                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                  Tujuan Penggunaan Ruangan <span className="text-rose-500">*</span>
+                <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                  <FileText className="w-3.5 h-3.5 text-brand-teal" />
+                  Tujuan / Agenda Kegiatan *
                 </label>
-                <input
-                  type="text"
+                <textarea
+                  rows={2}
                   required
                   value={purpose}
                   onChange={(e) => setPurpose(e.target.value)}
-                  placeholder="Contoh: Seminar Nasional, Rapat Kerja Organisasi, Bimbingan Tugas Akhir"
-                  className="w-full px-3.5 py-2.5 text-xs rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  placeholder="Contoh: Seminar Nasional Teknologi AI & Workshop Machine Learning HMIF"
+                  className="w-full px-3.5 py-2.5 text-xs rounded-2xl glass-input text-slate-900"
                 />
               </div>
             </div>
 
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                Fasilitas Tambahan yang Dibutuhkan (Opsional)
+            {/* Additional Facilities & Notes */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-700">
+                  Fasilitas Tambahan (Opsional)
+                </label>
+                <input
+                  type="text"
+                  value={additionalFacilities}
+                  onChange={(e) => setAdditionalFacilities(e.target.value)}
+                  placeholder="Contoh: Tambahan 2 mic wireless, kabel HDMI 10m"
+                  className="w-full px-3.5 py-2.5 text-xs rounded-2xl glass-input text-slate-900"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-700">
+                  Catatan Khusus Admin (Opsional)
+                </label>
+                <input
+                  type="text"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="Contoh: Akses masuk 15 menit lebih awal untuk gladi"
+                  className="w-full px-3.5 py-2.5 text-xs rounded-2xl glass-input text-slate-900"
+                />
+              </div>
+            </div>
+
+            {/* Document Attachment Uploader (Supabase Storage parity with Flutter file_picker) */}
+            <div className="space-y-2">
+              <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                <Paperclip className="w-3.5 h-3.5 text-brand-teal" />
+                Lampiran Surat Izin / Proposal Kegiatan (Opsional • Supabase Storage)
               </label>
+
               <input
-                type="text"
-                value={additionalFacilities}
-                onChange={(e) => setAdditionalFacilities(e.target.value)}
-                placeholder="Contoh: 2 Mic Wireless ekstra, Kabel rol, Pointer presentasi, Meja registrasi"
-                className="w-full px-3.5 py-2.5 text-xs rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                ref={fileInputRef}
+                type="file"
+                accept=".pdf,.doc,.docx,.png,.jpg,.jpeg"
+                onChange={handleFileSelected}
+                className="hidden"
               />
+
+              {attachedFile ? (
+                <div className="p-3.5 rounded-2xl bg-teal-50/70 border border-dashed border-brand-teal flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-9 h-9 rounded-xl bg-brand-teal/15 text-brand-tealDark flex items-center justify-center flex-shrink-0">
+                      <FileText className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-slate-900 truncate">
+                        {attachedFile.name}
+                      </p>
+                      <p className="text-[10px] font-mono text-slate-500">
+                        {(attachedFile.size / 1024).toFixed(1)} KB • Siap diunggah ke bucket
+                        booking-documents
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAttachedFile(null);
+                      if (fileInputRef.current) fileInputRef.current.value = '';
+                    }}
+                    className="p-1.5 rounded-lg hover:bg-white text-slate-500 hover:text-rose-600"
+                    title="Hapus lampiran"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="w-full p-4 rounded-2xl glass-pill border border-dashed border-teal-400/80 hover:bg-white/85 transition-colors flex flex-col items-center justify-center gap-1.5 text-center"
+                >
+                  <UploadCloud className="w-5 h-5 text-brand-teal" />
+                  <span className="text-xs font-bold text-slate-800">
+                    Pilih Berkas Surat Izin / Proposal (PDF, DOCX, JPG/PNG)
+                  </span>
+                  <span className="text-[10px] text-slate-500">
+                    Maksimal 10 MB • Tersimpan ke Supabase Storage
+                  </span>
+                </button>
+              )}
             </div>
 
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                Catatan Khusus (Opsional)
-              </label>
-              <textarea
-                rows={2}
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Keterangan lain yang perlu diketahui oleh petugas kebersihan atau pengelola ruangan"
-                className="w-full px-3.5 py-2 text-xs rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Section 4: GUILDSPACE AI ENGINE (4-MODEL INTEGRATED) */}
-        <div className="pt-3 border-t border-slate-100 dark:border-slate-800">
-          <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-indigo-950 via-slate-900 to-emerald-950 text-white border border-indigo-500/30 shadow-xl relative overflow-hidden space-y-4">
-            {/* Engine Header */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-white/10 pb-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-indigo-500 to-emerald-400 flex items-center justify-center text-white shadow-md">
-                  <Cpu className="w-4 h-4" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-sm font-extrabold tracking-tight text-white flex items-center gap-1.5">
-                      GuildSpace AI Engine
-                    </h3>
-                    <span className="px-2 py-0.5 text-[9px] font-mono font-bold rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 flex items-center gap-1">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                      4-MODEL ACTIVE
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-300">
-                    Inferensi prediktif real-time berbasis Naive Bayes, SVM, Logistic & Linear Regression
-                  </p>
-                </div>
-              </div>
-
-              <div className="text-[10px] font-mono text-emerald-400 self-start sm:self-auto bg-white/5 px-2.5 py-1 rounded-lg border border-white/10">
-                Latensi: &lt; 25ms (Local Edge)
-              </div>
-            </div>
-
-            {/* 4 Models Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-              {/* Model 1: Naive Bayes */}
-              <div className="p-3.5 rounded-xl bg-white/5 border border-white/10 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-indigo-300 flex items-center gap-1.5 text-[11px]">
-                    <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
-                    a. Naive Bayes (NLP & Anti-Spam)
-                  </span>
-                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-500/20 text-indigo-200">
-                    {Math.round(mlPrediction.naiveBayes.confidence * 100)}% Conf
-                  </span>
-                </div>
-                <div className="space-y-1 text-[11px]">
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Kategori Kegiatan:</span>
-                    <span className="font-bold text-emerald-300">
-                      {mlPrediction.naiveBayes.predictedCategory}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Filter Anti-Spam:</span>
-                    <span className={`font-semibold ${mlPrediction.naiveBayes.isSpam ? 'text-rose-400' : 'text-emerald-400'}`}>
-                      {mlPrediction.naiveBayes.isSpam ? '⚠️ Terdeteksi Spam/Ringkas' : '✓ Lolos Validasi'}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Model 2: SVM */}
-              <div className="p-3.5 rounded-xl bg-white/5 border border-white/10 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-emerald-300 flex items-center gap-1.5 text-[11px]">
-                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                    b. Support Vector Machine (SVM)
-                  </span>
-                  <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                    mlPrediction.svm.recommendation === 'AUTO_APPROVE'
-                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                      : mlPrediction.svm.recommendation === 'AUTO_REJECT'
-                      ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
-                      : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                  }`}>
-                    {mlPrediction.svm.recommendation}
-                  </span>
-                </div>
-                <div className="space-y-1 text-[11px]">
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Deteksi Risiko Bentrok:</span>
-                    <span className={`font-semibold ${mlPrediction.svm.hasConflictRisk ? 'text-rose-400' : 'text-emerald-400'}`}>
-                      {mlPrediction.svm.hasConflictRisk ? 'BENTROK TERDETEKSI' : 'Bebas Konflik Slot'}
-                    </span>
-                  </div>
-                  <div className="text-[10px] text-slate-300 truncate">
-                    {mlPrediction.svm.reasons[0] || 'Kapasitas dan slot jadwal terverifikasi'}
-                  </div>
-                </div>
-              </div>
-
-              {/* Model 3: Logistic Regression */}
-              <div className="p-3.5 rounded-xl bg-white/5 border border-white/10 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-amber-300 flex items-center gap-1.5 text-[11px]">
-                    <TrendingUp className="w-3.5 h-3.5 text-amber-400" />
-                    c. Logistic Regression (No-Show Risk)
-                  </span>
-                  <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                    mlPrediction.logisticRegression.isHighRisk
-                      ? 'bg-rose-500/20 text-rose-300'
-                      : 'bg-emerald-500/20 text-emerald-300'
-                  }`}>
-                    {mlPrediction.logisticRegression.noShowProbability}%
-                  </span>
-                </div>
-                <div className="space-y-1 text-[11px]">
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Tingkat Risiko Mangkir:</span>
-                    <span className={`font-semibold ${mlPrediction.logisticRegression.isHighRisk ? 'text-rose-400' : 'text-emerald-400'}`}>
-                      {mlPrediction.logisticRegression.riskLevel === 'LOW' ? 'Rendah (Aman)' : 'Tinggi (Perlu Deposit/Konfirmasi)'}
-                    </span>
-                  </div>
-                  <p className="text-[10px] text-slate-400">
-                    Berdasarkan rekam jejak peran {currentUser.role} & durasi {durationHours} jam
-                  </p>
-                </div>
-              </div>
-
-              {/* Model 4: Linear Regression */}
-              <div className="p-3.5 rounded-xl bg-white/5 border border-white/10 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-sky-300 flex items-center gap-1.5 text-[11px]">
-                    <Zap className="w-3.5 h-3.5 text-sky-400" />
-                    d. Linear Regression (Energi Listrik)
-                  </span>
-                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-sky-500/20 text-sky-200">
-                    {mlPrediction.linearRegression.estimatedEnergyKwh} kWh
-                  </span>
-                </div>
-                <div className="space-y-1 text-[11px]">
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Estimasi Beban Daya:</span>
-                    <span className="font-bold text-sky-300">
-                      AC: {mlPrediction.linearRegression.breakdown.coolingKwh} kWh | Alat: {mlPrediction.linearRegression.breakdown.deviceKwh} kWh
-                    </span>
-                  </div>
-                  <div className="flex justify-between text-[10px] text-slate-400">
-                    <span>Estimasi Okupansi Mingguan:</span>
-                    <span className="text-slate-200 font-semibold">{mlPrediction.linearRegression.predictedOccupancyHours} Jam</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Submit Actions */}
-        <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="text-[11px] text-slate-400">
-            Setiap pengajuan baru akan memperoleh kode ID unik dan berstatus <strong>Pending</strong>.
-          </div>
-
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setActiveTab('catalog')}
-              className="px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors"
-            >
-              Batal
-            </button>
-
+            {/* Submit Button */}
             <button
               type="submit"
-              disabled={!validationStatus.isValid}
-              className={`px-6 py-2.5 rounded-xl font-bold text-xs shadow-lg transition-all flex items-center gap-2 ${
-                validationStatus.isValid
-                  ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-indigo-600/25 cursor-pointer'
-                  : 'bg-slate-300 text-slate-500 cursor-not-allowed'
-              }`}
+              disabled={!validationStatus.isValid || isSubmitting}
+              className="w-full py-3.5 rounded-2xl btn-teal font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2"
             >
-              <Send className="w-3.5 h-3.5" />
-              <span>Kirim Pengajuan Reservasi</span>
+              {isSubmitting ? (
+                <span>Mengunggah &amp; Menyimpan Pengajuan...</span>
+              ) : (
+                <>
+                  <Send className="w-4 h-4" />
+                  <span>Kirim Pengajuan Reservasi &amp; Simpan Analitik ML</span>
+                </>
+              )}
             </button>
           </div>
+        </form>
+
+        {/* Right 5 Cols: 3 Decision Intelligence ML Glass Widgets (DESIGN.md Section 5.6) */}
+        <div className="lg:col-span-5 space-y-4">
+          <div className="glass-card rounded-[22px] p-4 flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 text-brand-teal" />
+                Decision Intelligence (4 Model ML)
+              </h2>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Hasil inferensi otomatis ikut disimpan ke database saat pengajuan dikirim.
+              </p>
+            </div>
+            {isMlLoading && (
+              <span className="w-4 h-4 border-2 border-brand-teal border-t-transparent rounded-full animate-spin flex-shrink-0" />
+            )}
+          </div>
+
+          <MlSmartApprovalBadge bundle={mlBundle} isLoading={isMlLoading} />
+          <MlEnergyOccupancyCard bundle={mlBundle} />
+          <MlNoShowBanner bundle={mlBundle} />
         </div>
-      </form>
+      </div>
     </div>
   );
 };

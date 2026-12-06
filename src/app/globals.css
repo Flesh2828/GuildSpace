@@ -3,25 +3,122 @@
 @tailwind utilities;
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --background: #F3F6FA;
+  --foreground: #0F172A;
+  --brand-teal: #0D9488;
+  --brand-teal-dark: #0F766E;
+  --brand-teal-light: #14B8A6;
+  --brand-mint: #CCFBF1;
 }
 
 body {
   color: var(--foreground);
   background: var(--background);
-  font-family: Arial, Helvetica, sans-serif;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+/* ============================================================
+   ROOMBOOK FROSTED LIGHT GLASSMORPHISM DESIGN SYSTEM (DESIGN.md)
+   ============================================================ */
+
+.roombook-mesh-bg {
+  background:
+    radial-gradient(at 0% 0%, #F8FAFC 0px, transparent 50%),
+    radial-gradient(at 100% 0%, #E8F2EE 0px, transparent 55%),
+    radial-gradient(at 100% 100%, #E3ECF5 0px, transparent 60%),
+    radial-gradient(at 0% 100%, #F1F5F9 0px, transparent 50%),
+    linear-gradient(168deg, #F3F6FA 0%, #EBF3F8 48%, #E8F2EE 100%);
+  background-attachment: fixed;
+}
+
+/* Tier 1: Primary Glass Card */
+.glass-card {
+  background: rgba(255, 255, 255, 0.76);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.05);
+}
+
+/* Tier 2: Glass Input Field */
+.glass-input {
+  background: rgba(255, 255, 255, 0.65);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(203, 213, 225, 0.75);
+  box-shadow: inset 0 2px 4px rgba(15, 23, 42, 0.02);
+  transition: all 150ms ease;
+}
+.glass-input:focus {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: #0D9488;
+  box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.16);
+  outline: none;
+}
+
+/* Tier 3: Glass Pill / Sub-card */
+.glass-pill {
+  background: rgba(255, 255, 255, 0.58);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+}
+
+/* Tier 4: Floating Dock / Header / Modal Surface */
+.glass-dock {
+  background: rgba(255, 255, 255, 0.85);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  box-shadow: 0 12px 40px rgba(15, 23, 42, 0.12);
+}
+
+/* Primary Brand Teal Gradient Button */
+.btn-teal {
+  background: linear-gradient(135deg, #0F766E 0%, #0D9488 55%, #14B8A6 100%);
+  color: #ffffff;
+  box-shadow: 0 8px 20px rgba(13, 148, 136, 0.28);
+  transition: all 180ms ease;
+}
+.btn-teal:hover:not(:disabled) {
+  filter: brightness(1.05);
+  box-shadow: 0 10px 24px rgba(13, 148, 136, 0.36);
+  transform: translateY(-1px);
+}
+.btn-teal:disabled {
+  background: #CBD5E1;
+  color: #64748B;
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+/* Maintenance 45-deg Diagonal Stripes (Color-Blind Accessible) */
+.bg-maintenance-stripes {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(100, 116, 139, 0.08),
+    rgba(100, 116, 139, 0.08) 8px,
+    rgba(255, 255, 255, 0.65) 8px,
+    rgba(255, 255, 255, 0.65) 16px
+  );
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 @layer utilities {
   .text-balance {
     text-wrap: balance;
+  }
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  .roombook-mesh-bg {
+    background: #ffffff !important;
   }
 }

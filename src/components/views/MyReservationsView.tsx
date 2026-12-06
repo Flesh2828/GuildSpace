@@ -3,8 +3,16 @@
 import React, { useState, useMemo } from 'react';
 import { useApp } from '@/context/AppContext';
 import { Reservation } from '@/types';
+import { QrCodeCanvas } from '@/components/QrCodeCanvas';
+import { MlReservationInsightsStrip } from '@/components/MlWidgets';
 import {
-  Calendar,
+  generateDynamicQrToken,
+  validateGeofence,
+  DEFAULT_CAMPUS_LAT,
+  DEFAULT_CAMPUS_LNG,
+  QR_ROTATION_SECONDS,
+} from '@/lib/qrGeofence';
+import {
   Clock,
   Building,
   CheckCircle2,
@@ -12,33 +20,51 @@ import {
   AlertTriangle,
   Ban,
   Printer,
-  Eye,
   Search,
   Users,
   FileText,
   X,
   PlusCircle,
   QrCode,
-  Smartphone,
   Timer,
   ShieldAlert,
-  Sparkles,
+  Paperclip,
+  ScanLine,
+  MapPin,
+  RefreshCw,
 } from 'lucide-react';
 
 export const MyReservationsView = () => {
-  const { currentUser, rooms, reservations, logs, cancelReservation, checkInReservation, expireGhostBooking, setActiveTab } = useApp();
+  const {
+    currentUser,
+    rooms,
+    reservations,
+    logs,
+    cancelReservation,
+    checkInReservation,
+    expireGhostBooking,
+    runAutoReleaseNow,
+    setActiveTab,
+  } = useApp();
 
-  const [activeFilter, setActiveFilter] = useState<'ALL' | 'PENDING' | 'APPROVED' | 'IN_USE' | 'REJECTED' | 'CANCELLED'>('ALL');
+  const [activeFilter, setActiveFilter] = useState<
+    'ALL' | 'PENDING' | 'APPROVED' | 'IN_USE' | 'REJECTED' | 'CANCELLED'
+  >('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSlipReservation, setSelectedSlipReservation] = useState<Reservation | null>(null);
   const [selectedQrReservation, setSelectedQrReservation] = useState<Reservation | null>(null);
-  const [countdownSeconds, setCountdownSeconds] = useState<number>(14 * 60 + 58); // 14m 58s
+  const [countdownSeconds, setCountdownSeconds] = useState<number>(14 * 60 + 58);
+  const [qrNowMs, setQrNowMs] = useState<number>(() => Date.now());
+  const [geoMode, setGeoMode] = useState<'INSIDE' | 'OUTSIDE' | 'REAL_GPS'>('INSIDE');
+  const [realCoords, setRealCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [geoStatusMsg, setGeoStatusMsg] = useState<string>('');
   const [isScanningSimulated, setIsScanningSimulated] = useState(false);
 
-  // 15-minute countdown timer effect for active QR Pass modal
+  // 15-minute Anti Ghost-Booking countdown timer + 1s Dynamic QR Rotation ticker
   React.useEffect(() => {
     if (!selectedQrReservation) return;
     const interval = setInterval(() => {
+      setQrNowMs(Date.now());
       setCountdownSeconds((prev) => {
         if (prev <= 1) {
           clearInterval(interval);
@@ -58,14 +84,15 @@ export const MyReservationsView = () => {
     return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   };
 
-  // Filter reservations for current user
   const userReservations = useMemo(() => {
     return reservations.filter((r) => {
-      // If admin, show all or show created by user; for standard view, show current user's
       const isOwner = r.userId === currentUser.id;
-      if (!isOwner && currentUser.role !== 'ADMIN') return false;
+      if (!isOwner) return false;
 
-      const matchesStatus = activeFilter === 'ALL' || r.status === activeFilter;
+      const matchesStatus =
+        activeFilter === 'ALL' ||
+        r.status === activeFilter ||
+        (activeFilter === 'CANCELLED' && r.status === 'CANCELLED_GHOST');
       const room = rooms.find((rm) => rm.id === r.roomId);
       const matchesSearch =
         r.id.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -108,40 +135,125 @@ export const MyReservationsView = () => {
     }
   };
 
+  const buildQrPayload = (res: Reservation) => {
+    const room = rooms.find((r) => r.id === res.roomId);
+    return generateDynamicQrToken(res, room, qrNowMs).payloadJson;
+  };
+
+  const selectedQrRoom = useMemo(
+    () => (selectedQrReservation ? rooms.find((r) => r.id === selectedQrReservation.roomId) : undefined),
+    [rooms, selectedQrReservation]
+  );
+
+  const activeDynamicQr = useMemo(() => {
+    if (!selectedQrReservation) return null;
+    return generateDynamicQrToken(selectedQrReservation, selectedQrRoom, qrNowMs);
+  }, [selectedQrReservation, selectedQrRoom, qrNowMs]);
+
+  const effectiveUserCoords = useMemo(() => {
+    const baseLat = selectedQrRoom?.latitude ?? DEFAULT_CAMPUS_LAT;
+    const baseLng = selectedQrRoom?.longitude ?? DEFAULT_CAMPUS_LNG;
+    if (geoMode === 'REAL_GPS' && realCoords) {
+      return realCoords;
+    }
+    if (geoMode === 'OUTSIDE') {
+      // ~420 meters away from room (outside geofence radius)
+      return { lat: baseLat + 0.0038, lng: baseLng + 0.0004 };
+    }
+    // ~12 meters inside room geofence
+    return { lat: baseLat + 0.00009, lng: baseLng + 0.00006 };
+  }, [geoMode, realCoords, selectedQrRoom]);
+
+  const liveGeoValidation = useMemo(() => {
+    if (!selectedQrReservation) return null;
+    return validateGeofence(
+      effectiveUserCoords.lat,
+      effectiveUserCoords.lng,
+      selectedQrRoom
+    );
+  }, [selectedQrReservation, effectiveUserCoords, selectedQrRoom]);
+
+  const handleRequestRealGps = () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGeoStatusMsg('Browser tidak mendukung Geolocation API.');
+      return;
+    }
+    setGeoStatusMsg('Mengambil koordinat GPS perangkat...');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setRealCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+        setGeoMode('REAL_GPS');
+        setGeoStatusMsg(
+          `GPS Aktif: ${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)}`
+        );
+      },
+      () => {
+        setGeoStatusMsg('Izin GPS ditolak browser; gunakan simulasi radius lokasi di bawah.');
+      },
+      { enableHighAccuracy: true, timeout: 6000 }
+    );
+  };
+
+  const handleSimulateQrCheckIn = () => {
+    if (!selectedQrReservation || !activeDynamicQr) return;
+    setIsScanningSimulated(true);
+    setTimeout(() => {
+      const result = checkInReservation(selectedQrReservation.id, {
+        dynamicQrToken: activeDynamicQr.token,
+        userLat: effectiveUserCoords.lat,
+        userLng: effectiveUserCoords.lng,
+      });
+      setIsScanningSimulated(false);
+      if (result.success) {
+        setSelectedQrReservation(null);
+      }
+    }, 450);
+  };
+
   return (
-    <div className="space-y-6 animate-in fade-in duration-300">
+    <div className="space-y-6">
       {/* Title */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight">
-            Reservasi & Riwayat Pengajuan Saya
+          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
+            Reservasi &amp; Riwayat Pengajuan Saya
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            Pantau status verifikasi, cetak slip izin penggunaan ruangan, atau batalkan pengajuan.
+          <p className="text-xs sm:text-sm text-slate-600 mt-1">
+            Pantau status verifikasi, tampilkan Smart QR Pass digital, cetak slip izin, atau batalkan pengajuan.
           </p>
         </div>
 
-        <button
-          onClick={() => setActiveTab('new_booking')}
-          className="px-4 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-md shadow-indigo-600/20 transition-all flex items-center gap-2 self-start sm:self-auto"
-        >
-          <PlusCircle className="w-4 h-4" />
-          <span>Buat Pengajuan Baru</span>
-        </button>
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          <button
+            onClick={() => runAutoReleaseNow()}
+            className="px-3.5 py-2.5 rounded-2xl glass-pill hover:bg-white text-slate-700 font-bold text-xs flex items-center gap-1.5"
+            title="Periksa jadwal yang melewati batas check-in 15 menit"
+          >
+            <RefreshCw className="w-3.5 h-3.5 text-brand-teal" />
+            <span>Cek Auto-Release</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('new_booking')}
+            className="px-4 py-2.5 rounded-2xl btn-teal font-bold text-xs flex items-center gap-2"
+          >
+            <PlusCircle className="w-4 h-4" />
+            <span>Buat Pengajuan Baru</span>
+          </button>
+        </div>
       </div>
 
       {/* Filter Tabs & Search */}
       <div className="flex flex-col sm:flex-row gap-3">
-        {/* Status Tabs */}
-        <div className="flex items-center gap-1 p-1 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-sm text-xs font-semibold overflow-x-auto">
-          {(['ALL', 'PENDING', 'APPROVED', 'REJECTED', 'CANCELLED'] as const).map((st) => (
+        <div className="flex items-center gap-1 p-1.5 rounded-2xl glass-card text-xs font-bold overflow-x-auto">
+          {(['ALL', 'PENDING', 'APPROVED', 'IN_USE', 'REJECTED', 'CANCELLED'] as const).map((st) => (
             <button
               key={st}
               onClick={() => setActiveFilter(st)}
               className={`px-3 py-1.5 rounded-xl whitespace-nowrap transition-all ${
                 activeFilter === st
-                  ? 'bg-indigo-600 text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                  ? 'btn-teal text-white'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
               }`}
             >
               {st === 'ALL'
@@ -150,6 +262,8 @@ export const MyReservationsView = () => {
                 ? 'Pending'
                 : st === 'APPROVED'
                 ? 'Disetujui'
+                : st === 'IN_USE'
+                ? 'Aktif'
                 : st === 'REJECTED'
                 ? 'Ditolak'
                 : 'Dibatalkan'}
@@ -157,32 +271,29 @@ export const MyReservationsView = () => {
           ))}
         </div>
 
-        {/* Search */}
-        <div className="flex-1 p-2 px-3 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-sm flex items-center gap-2">
+        <div className="flex-1 px-3.5 py-2 rounded-2xl glass-input flex items-center gap-2">
           <Search className="w-4 h-4 text-slate-400" />
           <input
             type="text"
             placeholder="Cari nomor ID, nama kegiatan, ruangan..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full text-xs bg-transparent focus:outline-none text-slate-800 dark:text-slate-200"
+            className="w-full text-xs bg-transparent focus:outline-none text-slate-900"
           />
         </div>
       </div>
 
       {/* Cards List */}
       {userReservations.length === 0 ? (
-        <div className="p-12 text-center bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 space-y-3">
-          <FileText className="w-10 h-10 text-slate-300 mx-auto" />
-          <h3 className="text-base font-bold text-slate-800 dark:text-slate-200">
-            Belum ada data reservasi
-          </h3>
-          <p className="text-xs text-slate-400 max-w-sm mx-auto">
+        <div className="p-12 text-center glass-card rounded-[24px] space-y-3">
+          <FileText className="w-10 h-10 text-slate-400 mx-auto" />
+          <h3 className="text-base font-extrabold text-slate-900">Belum ada data reservasi</h3>
+          <p className="text-xs text-slate-500 max-w-sm mx-auto">
             Anda belum memiliki riwayat reservasi pada kategori filter ini. Silakan buat pengajuan baru.
           </p>
           <button
             onClick={() => setActiveTab('new_booking')}
-            className="px-4 py-2 rounded-xl bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-xs font-bold transition-colors"
+            className="px-4 py-2 rounded-xl btn-teal text-xs font-bold"
           >
             Ajukan Peminjaman Ruangan &rarr;
           </button>
@@ -195,104 +306,130 @@ export const MyReservationsView = () => {
             return (
               <div
                 key={res.id}
-                className="p-5 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-sm hover:shadow-md transition-shadow space-y-4"
+                className="p-5 rounded-[24px] glass-card hover:shadow-lg transition-all space-y-4"
               >
                 {/* Header Row */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-xs font-bold px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/50">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200/70 pb-3">
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    <span className="font-mono text-xs font-extrabold px-2.5 py-1 rounded-lg bg-brand-mint text-brand-tealDark border border-teal-200/80">
                       {res.id}
                     </span>
-                    <span className="text-xs text-slate-400">
-                      Diajukan pada {new Date(res.createdAt).toLocaleDateString('id-ID')}
+                    <span className="text-xs text-slate-500">
+                      Diajukan {new Date(res.createdAt).toLocaleDateString('id-ID')}
                     </span>
                   </div>
 
                   {/* Status Badge */}
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`px-3 py-1 rounded-full text-xs font-extrabold flex items-center gap-1.5 ${
-                        res.status === 'IN_USE'
-                          ? 'bg-emerald-500 text-white shadow-sm ring-2 ring-emerald-400/40'
-                          : res.status === 'APPROVED'
-                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                          : res.status === 'PENDING'
-                          ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
-                          : res.status === 'CANCELLED_GHOST'
-                          ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-300'
-                          : res.status === 'REJECTED'
-                          ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
-                          : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
-                      }`}
-                    >
-                      {res.status === 'IN_USE' && <span className="w-2 h-2 rounded-full bg-white animate-ping" />}
-                      {res.status === 'APPROVED' && <CheckCircle2 className="w-3.5 h-3.5" />}
-                      {res.status === 'PENDING' && <Clock className="w-3.5 h-3.5" />}
-                      {res.status === 'CANCELLED_GHOST' && <ShieldAlert className="w-3.5 h-3.5 text-rose-600" />}
-                      {res.status === 'REJECTED' && <XCircle className="w-3.5 h-3.5" />}
-                      {res.status === 'CANCELLED' && <Ban className="w-3.5 h-3.5" />}
-                      <span>
-                        {res.status === 'IN_USE'
-                          ? 'Aktif Digunakan'
-                          : res.status === 'APPROVED'
-                          ? 'Disetujui'
-                          : res.status === 'PENDING'
-                          ? 'Menunggu Persetujuan'
-                          : res.status === 'CANCELLED_GHOST'
-                          ? 'Dibatalkan (Ghost-Booking Terdeteksi)'
-                          : res.status === 'REJECTED'
-                          ? 'Ditolak'
-                          : 'Dibatalkan'}
-                      </span>
+                  <span
+                    className={`px-3 py-1 rounded-full text-xs font-extrabold inline-flex items-center gap-1.5 border self-start sm:self-auto ${
+                      res.status === 'IN_USE'
+                        ? 'bg-emerald-600 text-white border-emerald-500 shadow-sm'
+                        : res.status === 'APPROVED'
+                        ? 'bg-emerald-500/15 text-emerald-800 border-emerald-300'
+                        : res.status === 'PENDING'
+                        ? 'bg-amber-500/15 text-amber-900 border-amber-300'
+                        : res.status === 'CANCELLED_GHOST'
+                        ? 'bg-rose-500/15 text-rose-800 border-rose-300'
+                        : res.status === 'REJECTED'
+                        ? 'bg-rose-500/15 text-rose-800 border-rose-300'
+                        : 'bg-slate-500/10 text-slate-700 border-slate-300'
+                    }`}
+                  >
+                    {res.status === 'IN_USE' && (
+                      <span className="w-2 h-2 rounded-full bg-white animate-ping" />
+                    )}
+                    {res.status === 'APPROVED' && <CheckCircle2 className="w-3.5 h-3.5" />}
+                    {res.status === 'PENDING' && <Clock className="w-3.5 h-3.5" />}
+                    {res.status === 'CANCELLED_GHOST' && <ShieldAlert className="w-3.5 h-3.5" />}
+                    {res.status === 'REJECTED' && <XCircle className="w-3.5 h-3.5" />}
+                    {res.status === 'CANCELLED' && <Ban className="w-3.5 h-3.5" />}
+                    <span>
+                      {res.status === 'IN_USE'
+                        ? 'Aktif Digunakan'
+                        : res.status === 'APPROVED'
+                        ? 'Disetujui'
+                        : res.status === 'PENDING'
+                        ? 'Menunggu Persetujuan'
+                        : res.status === 'CANCELLED_GHOST'
+                        ? 'Dibatalkan (Ghost-Booking)'
+                        : res.status === 'REJECTED'
+                        ? 'Ditolak'
+                        : 'Dibatalkan'}
                     </span>
-                  </div>
+                  </span>
                 </div>
 
                 {/* Content */}
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  <div className="md:col-span-2 space-y-2">
-                    <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
-                      {res.purpose}
-                    </h3>
-                    <div className="flex flex-wrap items-center gap-4 text-xs text-slate-500">
-                      <span className="flex items-center gap-1 font-semibold text-slate-700 dark:text-slate-300">
-                        <Building className="w-3.5 h-3.5 text-indigo-600" />
+                  <div className="md:col-span-2 space-y-2.5">
+                    <h3 className="text-base font-extrabold text-slate-900">{res.purpose}</h3>
+                    <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600">
+                      <span className="flex items-center gap-1 font-bold text-slate-800">
+                        <Building className="w-3.5 h-3.5 text-brand-teal" />
                         {room?.name} ({room?.building})
                       </span>
-                      <span className="flex items-center gap-1">
-                        <Clock className="w-3.5 h-3.5 text-indigo-600" />
+                      <span className="flex items-center gap-1 font-mono tabular-nums">
+                        <Clock className="w-3.5 h-3.5 text-brand-teal" />
                         {formatDateTime(res.startTime, res.endTime)}
                       </span>
-                      <span className="flex items-center gap-1">
-                        <Users className="w-3.5 h-3.5 text-indigo-600" />
+                      <span className="flex items-center gap-1 font-mono tabular-nums">
+                        <Users className="w-3.5 h-3.5 text-brand-teal" />
                         {res.participantCount} Orang
                       </span>
                     </div>
 
+                    {/* ML Analytics Compact Pills */}
+                    <MlReservationInsightsStrip reservation={res} room={room} compact />
+
+                    {/* Attachment Badge */}
+                    {res.attachmentFileName && (
+                      <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl glass-pill text-[11px] font-bold text-brand-tealDark">
+                        <Paperclip className="w-3.5 h-3.5" />
+                        {res.attachmentUrl &&
+                        /^(https?:|data:|blob:)/.test(res.attachmentUrl) ? (
+                          <a
+                            href={res.attachmentUrl}
+                            download={res.attachmentFileName}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="hover:underline"
+                          >
+                            Lampiran: {res.attachmentFileName}
+                          </a>
+                        ) : (
+                          <span>Lampiran: {res.attachmentFileName}</span>
+                        )}
+                      </div>
+                    )}
+
                     {res.additionalFacilities && (
-                      <p className="text-xs text-slate-500 pt-1">
-                        <span className="font-semibold text-slate-600 dark:text-slate-300">Fasilitas Ekstra:</span>{' '}
+                      <p className="text-xs text-slate-600">
+                        <span className="font-bold text-slate-800">Fasilitas Ekstra:</span>{' '}
                         {res.additionalFacilities}
                       </p>
                     )}
 
                     {res.status === 'IN_USE' && (
-                      <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-semibold border border-emerald-200 dark:border-emerald-800">
+                      <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-emerald-500/15 text-emerald-900 text-xs font-bold border border-emerald-300/80">
                         <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                        Presensi fisik terverifikasi via Smart Pass. Ruangan aktif digunakan.
+                        QR Dinamis &amp; Geofencing terverifikasi
+                        {res.checkInDistanceMeters != null
+                          ? ` (${res.checkInDistanceMeters}m)`
+                          : ''}
+                        . Ruangan aktif digunakan.
                       </div>
                     )}
 
                     {res.status === 'CANCELLED_GHOST' && (
-                      <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 text-xs font-semibold border border-rose-200 dark:border-rose-800">
+                      <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-rose-500/10 text-rose-800 text-xs font-bold border border-rose-200">
                         <ShieldAlert className="w-3.5 h-3.5" />
-                        Sistem mendeteksi no-show: tidak ada scan QR presensi dalam toleransi 15 menit.
+                        Dibatalkan otomatis: tidak ada scan QR presensi dalam batas 15 menit.
                       </div>
                     )}
                   </div>
 
                   {/* Actions Column */}
-                  <div className="flex md:flex-col justify-end md:justify-center items-end gap-2">
+                  <div className="flex flex-wrap md:flex-col justify-end md:justify-center items-end gap-2">
                     {res.status === 'APPROVED' && (
                       <>
                         <button
@@ -300,18 +437,18 @@ export const MyReservationsView = () => {
                             setCountdownSeconds(14 * 60 + 58);
                             setSelectedQrReservation(res);
                           }}
-                          className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-emerald-600 hover:from-indigo-700 hover:to-emerald-700 text-white text-xs font-bold transition-all shadow-md shadow-indigo-600/20 flex items-center gap-1.5"
+                          className="px-4 py-2 rounded-xl btn-teal text-xs font-bold flex items-center gap-1.5"
                         >
                           <QrCode className="w-3.5 h-3.5" />
-                          <span>Smart Pass & QR</span>
+                          <span>Smart QR Pass</span>
                         </button>
 
                         <button
                           onClick={() => setSelectedSlipReservation(res)}
-                          className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition-colors flex items-center gap-1.5"
+                          className="px-3.5 py-2 rounded-xl glass-pill hover:bg-white text-slate-800 text-xs font-bold transition-colors flex items-center gap-1.5"
                         >
-                          <Printer className="w-3.5 h-3.5" />
-                          <span>Slip Izin</span>
+                          <Printer className="w-3.5 h-3.5 text-brand-teal" />
+                          <span>Cetak Slip Izin</span>
                         </button>
                       </>
                     )}
@@ -319,7 +456,7 @@ export const MyReservationsView = () => {
                     {res.status === 'IN_USE' && (
                       <button
                         onClick={() => setSelectedSlipReservation(res)}
-                        className="px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold transition-colors flex items-center gap-1.5 border border-emerald-200"
+                        className="px-3.5 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-900 text-xs font-bold transition-colors flex items-center gap-1.5 border border-emerald-300"
                       >
                         <Printer className="w-3.5 h-3.5" />
                         <span>Slip Izin Aktif</span>
@@ -329,7 +466,7 @@ export const MyReservationsView = () => {
                     {(res.status === 'PENDING' || res.status === 'APPROVED') && (
                       <button
                         onClick={() => handleCancel(res)}
-                        className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-600 text-xs font-bold transition-colors"
+                        className="px-3.5 py-2 rounded-xl bg-white/80 hover:bg-rose-50 text-slate-600 hover:text-rose-700 border border-slate-200/80 hover:border-rose-200 text-xs font-bold transition-colors"
                       >
                         Batalkan Reservasi
                       </button>
@@ -337,16 +474,14 @@ export const MyReservationsView = () => {
                   </div>
                 </div>
 
-                {/* Rejection Reason Alert if rejected */}
+                {/* Rejection Reason Alert */}
                 {res.status === 'REJECTED' && (
-                  <div className="p-3.5 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/50 text-xs text-rose-800 dark:text-rose-200 space-y-1">
-                    <div className="font-bold flex items-center gap-1.5">
-                      <AlertTriangle className="w-3.5 h-3.5" />
+                  <div className="p-3.5 rounded-2xl bg-rose-50/90 border border-rose-200 border-l-4 border-l-rose-600 text-xs text-rose-900 space-y-1">
+                    <div className="font-extrabold flex items-center gap-1.5">
+                      <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
                       Alasan Penolakan dari Administrator:
                     </div>
-                    <p className="leading-relaxed pl-5">
-                      "{getRejectionReason(res.id)}"
-                    </p>
+                    <p className="leading-relaxed pl-5">&ldquo;{getRejectionReason(res.id)}&rdquo;</p>
                   </div>
                 )}
               </div>
@@ -355,240 +490,227 @@ export const MyReservationsView = () => {
         </div>
       )}
 
-      {/* Printable Booking Slip Modal */}
+      {/* Printable Booking Slip Modal with Real QR Code */}
       {selectedSlipReservation && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-white text-slate-900 rounded-3xl max-w-lg w-full p-6 sm:p-8 space-y-6 shadow-2xl relative border border-slate-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-md">
+          <div className="bg-white text-slate-900 rounded-[28px] max-w-lg w-full p-6 sm:p-8 space-y-5 shadow-2xl relative border border-white max-h-[92vh] overflow-y-auto">
             <button
               onClick={() => setSelectedSlipReservation(null)}
-              className="absolute top-4 right-4 p-2 rounded-full hover:bg-slate-100 text-slate-400 hover:text-slate-800"
+              className="absolute top-4 right-4 p-2 rounded-full hover:bg-slate-100 text-slate-400 hover:text-slate-800 no-print"
             >
               <X className="w-4 h-4" />
             </button>
 
-            {/* Slip Header */}
-            <div className="text-center border-b pb-4 space-y-1">
-              <span className="text-[10px] uppercase font-bold tracking-widest text-slate-400">
+            <div className="text-center border-b border-slate-200 pb-4 space-y-1">
+              <span className="text-[10px] uppercase font-extrabold tracking-widest text-brand-teal">
                 Surat Izin Pemakaian Ruangan Resmi
               </span>
-              <h2 className="text-xl font-black tracking-tight">GUILDSPACE CAMPUS SMART HUB</h2>
+              <h2 className="text-xl font-extrabold tracking-tight">GUILDSPACE CAMPUS SMART HUB</h2>
               <p className="text-xs text-slate-500">
-                Bagian Sarana & Prasarana Kampus • Validasi Digital Sistem Terpusat
+                Bagian Sarana &amp; Prasarana Kampus • Validasi Digital Terpusat
               </p>
             </div>
 
-            {/* Booking Slip Details */}
-            <div className="space-y-3 text-xs">
-              <div className="flex justify-between py-1 border-b border-dashed">
-                <span className="text-slate-500">Nomor Registrasi:</span>
-                <span className="font-mono font-bold text-indigo-700">{selectedSlipReservation.id}</span>
+            <div className="flex justify-center">
+              <QrCodeCanvas value={buildQrPayload(selectedSlipReservation)} size={148} />
+            </div>
+
+            <div className="space-y-2.5 text-xs">
+              <div className="flex justify-between py-1 border-b border-dashed border-slate-200">
+                <span className="text-slate-500">Nomor Registrasi</span>
+                <span className="font-mono font-extrabold text-brand-tealDark">
+                  {selectedSlipReservation.id}
+                </span>
               </div>
-              <div className="flex justify-between py-1 border-b border-dashed">
-                <span className="text-slate-500">Nama Pemesan:</span>
+              <div className="flex justify-between py-1 border-b border-dashed border-slate-200">
+                <span className="text-slate-500">Nama Pemesan</span>
                 <span className="font-bold">{selectedSlipReservation.userName}</span>
               </div>
-              <div className="flex justify-between py-1 border-b border-dashed">
-                <span className="text-slate-500">Unit / Lembaga:</span>
+              <div className="flex justify-between py-1 border-b border-dashed border-slate-200">
+                <span className="text-slate-500">Unit / Lembaga</span>
                 <span className="font-bold">{selectedSlipReservation.organization}</span>
               </div>
-              <div className="flex justify-between py-1 border-b border-dashed">
-                <span className="text-slate-500">Ruangan Disetujui:</span>
+              <div className="flex justify-between py-1 border-b border-dashed border-slate-200">
+                <span className="text-slate-500">Ruangan Disetujui</span>
                 <span className="font-bold">
                   {rooms.find((r) => r.id === selectedSlipReservation.roomId)?.name}
                 </span>
               </div>
-              <div className="flex justify-between py-1 border-b border-dashed">
-                <span className="text-slate-500">Waktu Pelaksanaan:</span>
-                <span className="font-bold">
-                  {formatDateTime(selectedSlipReservation.startTime, selectedSlipReservation.endTime)}
+              <div className="flex justify-between py-1 border-b border-dashed border-slate-200">
+                <span className="text-slate-500">Waktu Pelaksanaan</span>
+                <span className="font-mono font-bold">
+                  {formatDateTime(
+                    selectedSlipReservation.startTime,
+                    selectedSlipReservation.endTime
+                  )}
                 </span>
               </div>
-              <div className="flex justify-between py-1 border-b border-dashed">
-                <span className="text-slate-500">Peruntukan Acara:</span>
-                <span className="font-bold">{selectedSlipReservation.purpose}</span>
+              <div className="flex justify-between py-1 border-b border-dashed border-slate-200">
+                <span className="text-slate-500">Agenda</span>
+                <span className="font-bold text-right max-w-[60%]">
+                  {selectedSlipReservation.purpose}
+                </span>
               </div>
-              <div className="flex justify-between py-1 border-b border-dashed">
-                <span className="text-slate-500">Kapasitas Hadir:</span>
-                <span className="font-bold">{selectedSlipReservation.participantCount} Orang</span>
+              <div className="flex justify-between py-1 border-b border-dashed border-slate-200">
+                <span className="text-slate-500">Estimasi Hadir</span>
+                <span className="font-mono font-bold">
+                  {selectedSlipReservation.participantCount} Orang
+                </span>
               </div>
             </div>
 
-            {/* Security Digital Seal */}
-            <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-center space-y-1">
-              <span className="text-xs font-black text-emerald-800 flex items-center justify-center gap-1.5">
+            <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-center space-y-1">
+              <span className="text-xs font-extrabold text-emerald-800 inline-flex items-center gap-1.5">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                DIVERIFIKASI & DISETUJUI RESMI
+                APPROVED — DIVERIFIKASI RESMI
               </span>
               <p className="text-[10px] text-emerald-700">
-                Tunjukkan bukti digital ini kepada petugas piket / satpam gedung saat serah terima kunci.
+                Tunjukkan QR Code atau bukti cetak ini kepada petugas sarpras saat serah terima kunci.
               </p>
             </div>
 
-            <div className="flex items-center gap-3">
-              <button
-                onClick={() => window.print()}
-                className="flex-1 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs transition-colors shadow-lg shadow-indigo-600/20 flex items-center justify-center gap-2"
-              >
-                <Printer className="w-4 h-4" />
-                <span>Cetak / Simpan PDF</span>
-              </button>
-            </div>
+            <button
+              onClick={() => window.print()}
+              className="w-full py-3 rounded-2xl btn-teal font-bold text-xs flex items-center justify-center gap-2 no-print"
+            >
+              <Printer className="w-4 h-4" />
+              <span>Cetak / Simpan PDF</span>
+            </button>
           </div>
         </div>
       )}
 
-      {/* SMART CHECK-IN DYNAMIC QR PASS & ANTI GHOST-BOOKING MODAL */}
-      {selectedQrReservation && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-md animate-in fade-in duration-200">
-          <div className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white rounded-3xl max-w-md w-full p-6 sm:p-7 space-y-5 shadow-2xl relative border border-indigo-200 dark:border-indigo-900/50">
+      {/* SMART CHECK-IN DYNAMIC QR PASS + GEOFENCING MODAL */}
+      {selectedQrReservation && activeDynamicQr && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-md">
+          <div className="glass-dock rounded-[28px] max-w-md w-full p-6 space-y-4 relative text-center max-h-[92vh] overflow-y-auto">
             <button
               onClick={() => setSelectedQrReservation(null)}
-              className="absolute top-4 right-4 p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-800 dark:hover:text-white"
+              className="absolute top-4 right-4 p-2 rounded-full glass-pill text-slate-500 hover:text-slate-900"
             >
               <X className="w-4 h-4" />
             </button>
 
-            {/* Modal Title */}
-            <div className="text-center space-y-1">
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[11px] font-black uppercase tracking-wider">
-                <Sparkles className="w-3.5 h-3.5" />
-                GuildSpace Smart Pass
-              </div>
-              <h2 className="text-xl font-black tracking-tight">Dynamic QR Check-In</h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Tunjukkan QR Code ini pada pemindai pintu ruangan untuk presensi fisik.
+            <div className="space-y-1">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-brand-mint text-brand-tealDark text-[10px] font-extrabold uppercase tracking-wider">
+                <QrCode className="w-3.5 h-3.5" />
+                Dynamic QR Pass + Geofencing Anti-Cheat
+              </span>
+              <h3 className="text-base font-extrabold text-slate-900 pt-1">
+                {selectedQrReservation.purpose}
+              </h3>
+              <p className="text-xs text-slate-600 font-mono">
+                {selectedQrReservation.id} • {selectedQrRoom?.name}
               </p>
             </div>
 
-            {/* 15-Minute Countdown Badge (Anti Ghost-Booking) */}
-            <div className="p-3.5 rounded-2xl bg-gradient-to-r from-amber-50 to-rose-50 dark:from-amber-950/30 dark:to-rose-950/30 border border-amber-200 dark:border-amber-800/40 text-center space-y-1">
-              <div className="flex items-center justify-center gap-2 text-xs font-bold text-amber-800 dark:text-amber-300">
-                <Timer className="w-4 h-4 animate-spin text-amber-600" />
-                <span>Batas Waktu Validasi Presensi Fisik:</span>
-                <span className="font-mono text-sm font-black text-rose-600 dark:text-rose-400 bg-white dark:bg-slate-800 px-2 py-0.5 rounded-lg border border-rose-200">
-                  {formatCountdown(countdownSeconds)}
-                </span>
-              </div>
-              <p className="text-[10px] text-amber-700/80 dark:text-amber-400/80">
-                Jika batas 15 menit habis tanpa scan, status otomatis dibatalkan: <strong>Dibatalkan (Ghost-Booking Terdeteksi)</strong>.
-              </p>
-            </div>
+            {/* Real Scannable Rotating QR Code */}
+            <div className="flex flex-col items-center gap-2.5 p-4 rounded-3xl bg-white/90 border border-white shadow-inner">
+              <QrCodeCanvas value={activeDynamicQr.payloadJson} size={172} />
 
-            {/* Dynamic QR Display Box with High-Tech Frame */}
-            <div className="flex flex-col items-center justify-center p-6 bg-slate-900 rounded-3xl border-2 border-indigo-500/40 shadow-inner relative overflow-hidden group">
-              {/* Corner Accents */}
-              <div className="absolute top-3 left-3 w-4 h-4 border-t-2 border-l-2 border-emerald-400" />
-              <div className="absolute top-3 right-3 w-4 h-4 border-t-2 border-r-2 border-emerald-400" />
-              <div className="absolute bottom-3 left-3 w-4 h-4 border-b-2 border-l-2 border-emerald-400" />
-              <div className="absolute bottom-3 right-3 w-4 h-4 border-b-2 border-r-2 border-emerald-400" />
-
-              {/* Laser Scanning Line Animation Simulation */}
-              <div className="absolute inset-x-4 h-0.5 bg-gradient-to-r from-transparent via-emerald-400 to-transparent animate-pulse shadow-sm shadow-emerald-400" />
-
-              {/* QR Pattern Representation */}
-              <div className="w-44 h-44 bg-white rounded-2xl p-3 flex flex-col items-center justify-between shadow-2xl relative">
-                <svg className="w-full h-full text-slate-900" viewBox="0 0 100 100" fill="currentColor">
-                  {/* Outer Frame & Targets */}
-                  <rect x="5" y="5" width="26" height="26" fill="black" rx="3" />
-                  <rect x="9" y="9" width="18" height="18" fill="white" rx="2" />
-                  <rect x="13" y="13" width="10" height="10" fill="black" rx="1" />
-
-                  <rect x="69" y="5" width="26" height="26" fill="black" rx="3" />
-                  <rect x="73" y="9" width="18" height="18" fill="white" rx="2" />
-                  <rect x="77" y="13" width="10" height="10" fill="black" rx="1" />
-
-                  <rect x="5" y="69" width="26" height="26" fill="black" rx="3" />
-                  <rect x="9" y="73" width="18" height="18" fill="white" rx="2" />
-                  <rect x="13" y="77" width="10" height="10" fill="black" rx="1" />
-
-                  {/* QR Matrix Dots */}
-                  <rect x="36" y="8" width="8" height="6" fill="black" />
-                  <rect x="48" y="10" width="6" height="6" fill="black" />
-                  <rect x="36" y="20" width="6" height="8" fill="black" />
-                  <rect x="46" y="22" width="12" height="6" fill="black" />
-                  
-                  <rect x="8" y="36" width="6" height="8" fill="black" />
-                  <rect x="20" y="38" width="10" height="6" fill="black" />
-                  <rect x="8" y="48" width="8" height="8" fill="black" />
-                  
-                  {/* Center GuildSpace GS Logo Badge */}
-                  <circle cx="50" cy="50" r="14" fill="#4F46E5" />
-                  <text x="50" y="55" fontSize="11" fontWeight="900" fill="white" textAnchor="middle" fontFamily="sans-serif">GS</text>
-
-                  <rect x="68" y="36" width="12" height="6" fill="black" />
-                  <rect x="84" y="36" width="8" height="10" fill="black" />
-                  <rect x="70" y="48" width="8" height="8" fill="black" />
-                  <rect x="82" y="52" width="10" height="6" fill="black" />
-
-                  <rect x="36" y="68" width="10" height="8" fill="black" />
-                  <rect x="50" y="70" width="8" height="8" fill="black" />
-                  <rect x="38" y="80" width="6" height="10" fill="black" />
-                  <rect x="48" y="82" width="14" height="6" fill="black" />
-                  
-                  <rect x="68" y="68" width="8" height="8" fill="black" />
-                  <rect x="80" y="72" width="10" height="6" fill="black" />
-                  <rect x="72" y="82" width="8" height="8" fill="black" />
-                  <rect x="84" y="82" width="8" height="8" fill="black" />
-                </svg>
+              {/* Rotating Token Strip */}
+              <div className="w-full space-y-1">
+                <div className="flex items-center justify-between text-[10px] font-mono font-bold text-slate-600 px-1">
+                  <span>Token: {activeDynamicQr.token}</span>
+                  <span className="text-brand-tealDark">
+                    Rotasi: {activeDynamicQr.secondsRemaining}d
+                  </span>
+                </div>
+                <div className="w-full h-1.5 rounded-full bg-slate-200 overflow-hidden">
+                  <div
+                    className="h-full bg-brand-teal transition-all duration-1000"
+                    style={{
+                      width: `${Math.round(
+                        (activeDynamicQr.secondsRemaining / QR_ROTATION_SECONDS) * 100
+                      )}%`,
+                    }}
+                  />
+                </div>
               </div>
 
-              {/* Dynamic Hash String */}
-              <div className="mt-3 text-center">
-                <span className="font-mono text-[10px] text-emerald-300 font-bold tracking-wider block">
-                  #{selectedQrReservation.id} • DYNAMIC TOKEN
-                </span>
-                <span className="text-[9px] text-slate-400 font-mono">
-                  GUILDSPACE:CHECKIN:{selectedQrReservation.id}:{selectedQrReservation.roomId}
-                </span>
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/15 text-amber-900 border border-amber-300 text-xs font-mono font-extrabold tabular-nums">
+                <Timer className="w-3.5 h-3.5 text-amber-600" />
+                Auto-Release 15m: {formatCountdown(countdownSeconds)}
               </div>
             </div>
 
-            {/* Reservation Summary */}
-            <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800 text-xs space-y-1.5 border border-slate-200 dark:border-slate-700">
-              <div className="flex justify-between">
-                <span className="text-slate-500">Ruangan:</span>
-                <span className="font-bold text-slate-800 dark:text-slate-200">
-                  {rooms.find((r) => r.id === selectedQrReservation.roomId)?.name}
+            {/* GPS / Geofencing Radius Validator */}
+            <div className="p-3.5 rounded-2xl bg-white/75 border border-slate-200/80 text-left space-y-2.5 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-extrabold text-slate-800 flex items-center gap-1.5">
+                  <MapPin className="w-3.5 h-3.5 text-brand-teal" />
+                  Validasi Radius GPS (Geofencing)
                 </span>
+                <button
+                  type="button"
+                  onClick={handleRequestRealGps}
+                  className="text-[10px] font-bold text-brand-teal hover:underline"
+                >
+                  Pakai GPS Asli
+                </button>
               </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Pemohon:</span>
-                <span className="font-semibold text-slate-800 dark:text-slate-200">
-                  {selectedQrReservation.userName}
-                </span>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setGeoMode('INSIDE')}
+                  className={`py-1.5 px-2 rounded-xl text-[10px] font-bold border ${
+                    geoMode === 'INSIDE'
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-white text-slate-600 border-slate-200'
+                  }`}
+                >
+                  Dalam Ruangan (~12m)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGeoMode('OUTSIDE')}
+                  className={`py-1.5 px-2 rounded-xl text-[10px] font-bold border ${
+                    geoMode === 'OUTSIDE'
+                      ? 'bg-rose-600 text-white border-rose-600'
+                      : 'bg-white text-slate-600 border-slate-200'
+                  }`}
+                >
+                  Luar Kampus (~420m)
+                </button>
               </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Jadwal:</span>
-                <span className="font-semibold text-slate-800 dark:text-slate-200">
-                  {formatDateTime(selectedQrReservation.startTime, selectedQrReservation.endTime)}
-                </span>
-              </div>
+
+              {geoStatusMsg && (
+                <p className="text-[10px] text-slate-500 font-mono">{geoStatusMsg}</p>
+              )}
+
+              {liveGeoValidation && (
+                <div
+                  className={`p-2.5 rounded-xl text-[11px] font-semibold border ${
+                    liveGeoValidation.valid
+                      ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                      : 'bg-rose-50 text-rose-900 border-rose-200'
+                  }`}
+                >
+                  {liveGeoValidation.message}
+                </div>
+              )}
             </div>
 
-            {/* Interactive Simulation Controls */}
-            <div className="space-y-2 pt-1">
-              <button
-                type="button"
-                onClick={() => {
-                  checkInReservation(selectedQrReservation.id);
-                  setSelectedQrReservation(null);
-                }}
-                className="w-full py-3 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-extrabold text-xs shadow-lg shadow-emerald-600/25 transition-all flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <Smartphone className="w-4 h-4" />
-                <span>Simulasikan Scan QR Presensi Fisik (Check-In Sukses)</span>
-              </button>
-
+            <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
                 onClick={() => {
                   expireGhostBooking(selectedQrReservation.id);
                   setSelectedQrReservation(null);
                 }}
-                className="w-full py-2.5 rounded-2xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-950/60 text-rose-700 dark:text-rose-300 font-bold text-xs border border-rose-200 dark:border-rose-900/60 transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                className="py-2.5 px-3 rounded-2xl bg-white/80 hover:bg-rose-50 border border-rose-200 text-rose-700 font-bold text-xs transition-colors"
               >
-                <ShieldAlert className="w-3.5 h-3.5" />
-                <span>Simulasi Batas Waktu 15 Menit Habis (Ghost-Booking)</span>
+                Simulasi Timeout
+              </button>
+              <button
+                type="button"
+                disabled={isScanningSimulated}
+                onClick={handleSimulateQrCheckIn}
+                className="py-2.5 px-3 rounded-2xl btn-teal font-bold text-xs flex items-center justify-center gap-1.5"
+              >
+                <ScanLine className="w-3.5 h-3.5" />
+                <span>{isScanningSimulated ? 'Memverifikasi...' : 'Verifikasi Check-In'}</span>
               </button>
             </div>
           </div>

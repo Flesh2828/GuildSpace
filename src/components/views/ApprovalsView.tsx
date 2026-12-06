@@ -2,34 +2,34 @@
 
 import React, { useState, useMemo } from 'react';
 import { useApp } from '@/context/AppContext';
+import { getRoleDisplayLabel } from '@/lib/authHelpers';
 import { Reservation } from '@/types';
+import { MlReservationInsightsStrip } from '@/components/MlWidgets';
 import {
   CheckCircle2,
   XCircle,
   Clock,
-  Building,
-  User,
-  Calendar,
-  Users,
   Search,
-  Filter,
   Eye,
   FileCheck,
   AlertTriangle,
   History,
   X,
+  ShieldCheck,
+  Paperclip,
 } from 'lucide-react';
 
 export const ApprovalsView = () => {
-  const { rooms, reservations, logs, approveReservation, rejectReservation } = useApp();
+  const { currentUser, rooms, reservations, logs, approveReservation, rejectReservation } = useApp();
 
-  const [activeFilter, setActiveFilter] = useState<'PENDING' | 'APPROVED' | 'REJECTED' | 'ALL'>('PENDING');
+  const [activeFilter, setActiveFilter] = useState<'PENDING' | 'APPROVED' | 'REJECTED' | 'ALL'>(
+    'PENDING'
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedReservation, setSelectedReservation] = useState<Reservation | null>(null);
   const [rejectModalOpen, setRejectModalOpen] = useState(false);
   const [rejectionReason, setRejectionReason] = useState('');
 
-  // Filter reservations
   const filteredReservations = useMemo(() => {
     return reservations.filter((r) => {
       const matchesFilter = activeFilter === 'ALL' || r.status === activeFilter;
@@ -70,8 +70,15 @@ export const ApprovalsView = () => {
   };
 
   const handleApprove = (reservation: Reservation) => {
-    if (confirm(`Konfirmasi: Setujui pengajuan "${reservation.purpose}" oleh ${reservation.userName}?`)) {
-      const res = approveReservation(reservation.id, 'Disetujui oleh Administrator Sarana & Prasarana.');
+    if (
+      confirm(
+        `Konfirmasi: Setujui pengajuan "${reservation.purpose}" oleh ${reservation.userName}?`
+      )
+    ) {
+      const res = approveReservation(
+        reservation.id,
+        `Disetujui oleh ${getRoleDisplayLabel(currentUser.role)}.`
+      );
       if (res.success && selectedReservation?.id === reservation.id) {
         setSelectedReservation(null);
       }
@@ -99,68 +106,80 @@ export const ApprovalsView = () => {
   };
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-300">
-      {/* Title & Stats */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className="space-y-6">
+      {/* Header Admin Sarpras Portal (DESIGN.md Section 5.7) */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight">
-            Persetujuan & Verifikasi Reservasi
+          <div className="flex items-center gap-2 mb-1.5">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-brand-mint text-brand-tealDark text-[10px] font-extrabold uppercase tracking-wider border border-teal-200">
+              <ShieldCheck className="w-3 h-3" />
+              ADMIN SARPRAS PORTAL
+            </span>
+            {pendingCount > 0 && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-900 text-[10px] font-extrabold border border-amber-300">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-ping" />
+                {pendingCount} Antrean Aktif
+              </span>
+            )}
+          </div>
+          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
+            Persetujuan &amp; Verifikasi Reservasi
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            Tinjau identitas pemesan, tujuan kegiatan, serta validasi ketersediaan jadwal ruangan.
+          <p className="text-xs sm:text-sm text-slate-600 mt-1">
+            Evaluasi kelayakan proposal dengan dukungan rekomendasi SVM, risiko No-Show, dan estimasi daya kWh.
           </p>
         </div>
 
-        {/* Tab Badges */}
-        <div className="flex items-center gap-1.5 p-1 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-sm text-xs font-semibold">
+        {/* Segmented Glass Filter Tabs */}
+        <div className="flex items-center gap-1.5 p-1.5 rounded-2xl glass-card text-xs font-bold overflow-x-auto self-start lg:self-auto">
           <button
             onClick={() => setActiveFilter('PENDING')}
-            className={`px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 ${
+            className={`px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 whitespace-nowrap ${
               activeFilter === 'PENDING'
-                ? 'bg-amber-500 text-white shadow-sm'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                ? 'bg-amber-600 text-white shadow-sm'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
             }`}
           >
-            <span>Menunggu Review</span>
-            <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-white/20">
+            <span>Menunggu</span>
+            <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-black/15 font-mono">
               {pendingCount}
             </span>
           </button>
 
           <button
             onClick={() => setActiveFilter('APPROVED')}
-            className={`px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 ${
+            className={`px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 whitespace-nowrap ${
               activeFilter === 'APPROVED'
                 ? 'bg-emerald-600 text-white shadow-sm'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
             }`}
           >
             <span>Disetujui</span>
-            <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-white/20">
+            <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-black/15 font-mono">
               {approvedCount}
             </span>
           </button>
 
           <button
             onClick={() => setActiveFilter('REJECTED')}
-            className={`px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 ${
+            className={`px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 whitespace-nowrap ${
               activeFilter === 'REJECTED'
                 ? 'bg-rose-600 text-white shadow-sm'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
             }`}
           >
             <span>Ditolak</span>
-            <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-white/20">
+            <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-black/15 font-mono">
               {rejectedCount}
             </span>
           </button>
 
           <button
             onClick={() => setActiveFilter('ALL')}
-            className={`px-3 py-1.5 rounded-xl transition-all ${
+            className={`px-3 py-1.5 rounded-xl transition-all whitespace-nowrap ${
               activeFilter === 'ALL'
-                ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                ? 'btn-teal text-white'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
             }`}
           >
             Semua
@@ -168,277 +187,283 @@ export const ApprovalsView = () => {
         </div>
       </div>
 
-      {/* Search Bar */}
-      <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-sm flex items-center gap-3">
+      {/* Glass Search Bar */}
+      <div className="p-3.5 rounded-2xl glass-input flex items-center gap-3">
         <Search className="w-4 h-4 text-slate-400" />
         <input
           type="text"
           placeholder="Cari ID pengajuan, pemesan, organisasi, ruangan, atau tujuan..."
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          className="flex-1 text-xs bg-transparent focus:outline-none text-slate-900 dark:text-white"
+          className="flex-1 text-xs bg-transparent focus:outline-none text-slate-900"
         />
         {searchQuery && (
           <button
             onClick={() => setSearchQuery('')}
-            className="text-xs text-slate-400 hover:text-slate-600"
+            className="text-xs font-bold text-slate-500 hover:text-slate-900"
           >
             Bersihkan
           </button>
         )}
       </div>
 
-      {/* Table / List View */}
-      <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 shadow-sm overflow-hidden">
+      {/* Queue List with Embedded ML Insights */}
+      <div className="glass-card rounded-[26px] overflow-hidden">
         {filteredReservations.length === 0 ? (
-          <div className="p-12 text-center text-slate-400 text-xs">
-            <FileCheck className="w-10 h-10 mx-auto mb-2 opacity-30 text-indigo-500" />
-            Tidak ada pengajuan yang sesuai dengan kriteria filter saat ini.
+          <div className="p-12 text-center text-slate-500 text-xs space-y-2">
+            <FileCheck className="w-10 h-10 mx-auto text-brand-teal opacity-50" />
+            <p className="font-bold text-slate-800">
+              Semua pengajuan pada kategori ini telah ditinjau.
+            </p>
+            <p>Tidak ada antrean yang cocok dengan filter saat ini.</p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50 text-slate-400 uppercase tracking-wider text-[10px]">
-                  <th className="py-3.5 px-4 font-bold">ID & Tanggal</th>
-                  <th className="py-3.5 px-4 font-bold">Pemesan & Lembaga</th>
-                  <th className="py-3.5 px-4 font-bold">Ruangan</th>
-                  <th className="py-3.5 px-4 font-bold">Jadwal Penggunaan</th>
-                  <th className="py-3.5 px-4 font-bold">Peserta</th>
-                  <th className="py-3.5 px-4 font-bold">Status</th>
-                  <th className="py-3.5 px-4 font-bold text-right">Aksi Tindakan</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {filteredReservations.map((res) => {
-                  const targetRoom = rooms.find((r) => r.id === res.roomId);
+          <div className="divide-y divide-slate-200/70">
+            {filteredReservations.map((res) => {
+              const targetRoom = rooms.find((r) => r.id === res.roomId);
 
-                  return (
-                    <tr
-                      key={res.id}
-                      className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40 transition-colors"
-                    >
-                      <td className="py-3.5 px-4">
-                        <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400">
+              return (
+                <div
+                  key={res.id}
+                  className="p-5 hover:bg-white/60 transition-colors space-y-3.5"
+                >
+                  <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+                    <div className="space-y-1.5 flex-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-mono text-xs font-extrabold px-2 py-0.5 rounded-md bg-brand-mint text-brand-tealDark">
                           {res.id}
                         </span>
-                        <div className="text-[10px] text-slate-400">
-                          {new Date(res.createdAt).toLocaleDateString('id-ID')}
-                        </div>
-                      </td>
-
-                      <td className="py-3.5 px-4">
-                        <div className="font-bold text-slate-900 dark:text-slate-100">
-                          {res.userName}
-                        </div>
-                        <div className="text-[11px] text-slate-500">{res.organization}</div>
-                      </td>
-
-                      <td className="py-3.5 px-4">
-                        <div className="font-semibold text-slate-800 dark:text-slate-200">
-                          {targetRoom?.name || 'Ruangan'}
-                        </div>
-                        <div className="text-[10px] text-slate-400">{targetRoom?.building}</div>
-                      </td>
-
-                      <td className="py-3.5 px-4 font-medium text-slate-700 dark:text-slate-300">
-                        {formatDateTime(res.startTime, res.endTime)}
-                      </td>
-
-                      <td className="py-3.5 px-4 font-semibold text-slate-700 dark:text-slate-300">
-                        {res.participantCount} Orang
-                      </td>
-
-                      <td className="py-3.5 px-4">
                         <span
-                          className={`px-2.5 py-1 text-[10px] font-extrabold rounded-full inline-flex items-center gap-1 ${
+                          className={`px-2.5 py-0.5 text-[10px] font-extrabold rounded-full inline-flex items-center gap-1 border ${
                             res.status === 'IN_USE'
-                              ? 'bg-emerald-500 text-white shadow-sm'
+                              ? 'bg-emerald-600 text-white border-emerald-500'
                               : res.status === 'APPROVED'
-                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                              ? 'bg-emerald-500/15 text-emerald-800 border-emerald-300'
                               : res.status === 'PENDING'
-                              ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
-                              : res.status === 'CANCELLED_GHOST'
-                              ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-300'
-                              : res.status === 'REJECTED'
-                              ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
-                              : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                              ? 'bg-amber-500/15 text-amber-900 border-amber-300'
+                              : res.status === 'REJECTED' || res.status === 'CANCELLED_GHOST'
+                              ? 'bg-rose-500/15 text-rose-800 border-rose-300'
+                              : 'bg-slate-500/10 text-slate-700 border-slate-300'
                           }`}
                         >
-                          {res.status === 'IN_USE' && <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping" />}
                           {res.status === 'APPROVED' && <CheckCircle2 className="w-3 h-3" />}
                           {res.status === 'PENDING' && <Clock className="w-3 h-3" />}
-                          {res.status === 'CANCELLED_GHOST' && <AlertTriangle className="w-3 h-3 text-rose-600" />}
                           {res.status === 'REJECTED' && <XCircle className="w-3 h-3" />}
-                          <span>
-                            {res.status === 'IN_USE'
-                              ? 'Aktif Digunakan'
-                              : res.status === 'APPROVED'
-                              ? 'Disetujui'
-                              : res.status === 'PENDING'
-                              ? 'Pending'
-                              : res.status === 'CANCELLED_GHOST'
-                              ? 'Ghost-Booking'
-                              : res.status === 'REJECTED'
-                              ? 'Ditolak'
-                              : 'Dibatalkan'}
-                          </span>
+                          {res.status}
                         </span>
-                      </td>
+                        <span className="text-[11px] text-slate-500">
+                          {res.userName} • {res.organization}
+                        </span>
+                      </div>
 
-                      <td className="py-3.5 px-4 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
+                      <h3 className="text-sm sm:text-base font-extrabold text-slate-900">
+                        {res.purpose}
+                      </h3>
+
+                      <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+                        <span className="font-bold text-slate-800">
+                          {targetRoom?.name || res.roomId}
+                        </span>
+                        <span className="font-mono text-[11px] tabular-nums">
+                          {formatDateTime(res.startTime, res.endTime)}
+                        </span>
+                        <span className="font-mono text-[11px] font-bold">
+                          {res.participantCount} Orang
+                        </span>
+                        {res.attachmentFileName && (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-brand-tealDark">
+                            <Paperclip className="w-3 h-3" />
+                            {res.attachmentFileName}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Dual Action Button Bar (DESIGN.md Section 5.7) */}
+                    <div className="flex items-center gap-2 flex-shrink-0">
+                      <button
+                        onClick={() => setSelectedReservation(res)}
+                        className="p-2.5 rounded-xl glass-pill hover:bg-white text-slate-700 transition-colors"
+                        title="Tinjau Detail & Analitik ML"
+                      >
+                        <Eye className="w-4 h-4" />
+                      </button>
+
+                      {res.status === 'PENDING' && (
+                        <>
                           <button
-                            onClick={() => setSelectedReservation(res)}
-                            className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-300 transition-colors"
-                            title="Tinjau Detail"
+                            onClick={() => handleOpenReject(res)}
+                            className="px-4 py-2 rounded-xl bg-white/85 hover:bg-rose-50 border border-rose-300 text-rose-700 font-extrabold text-xs transition-all"
                           >
-                            <Eye className="w-3.5 h-3.5" />
+                            Tolak
                           </button>
+                          <button
+                            onClick={() => handleApprove(res)}
+                            className="px-4 py-2 rounded-xl btn-teal font-extrabold text-xs"
+                          >
+                            Setujui
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
 
-                          {res.status === 'PENDING' && (
-                            <>
-                              <button
-                                onClick={() => handleApprove(res)}
-                                className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] transition-colors shadow-sm"
-                              >
-                                Setujui
-                              </button>
-                              <button
-                                onClick={() => handleOpenReject(res)}
-                                className="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 font-bold text-[11px] transition-colors"
-                              >
-                                Tolak
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                  {/* Embedded ML Analytics Summary */}
+                  <MlReservationInsightsStrip reservation={res} room={targetRoom} compact />
+                </div>
+              );
+            })}
           </div>
         )}
       </div>
 
-      {/* Detail Review Modal */}
+      {/* Detail Review Modal with Full ML Breakdown */}
       {selectedReservation && !rejectModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-xl w-full p-6 space-y-5 border border-slate-200 dark:border-slate-800 shadow-2xl relative max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-md">
+          <div className="glass-dock rounded-[28px] max-w-2xl w-full p-6 space-y-5 relative max-h-[90vh] overflow-y-auto">
             <button
               onClick={() => setSelectedReservation(null)}
-              className="absolute top-4 right-4 p-2 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-slate-900"
+              className="absolute top-4 right-4 p-2 rounded-full glass-pill text-slate-600 hover:text-slate-900"
             >
               <X className="w-4 h-4" />
             </button>
 
             <div>
               <div className="flex items-center gap-2">
-                <span className="font-mono text-xs font-bold text-indigo-600 bg-indigo-50 dark:bg-indigo-950/50 px-2 py-0.5 rounded">
+                <span className="font-mono text-xs font-extrabold text-brand-tealDark bg-brand-mint px-2.5 py-0.5 rounded-md">
                   {selectedReservation.id}
                 </span>
-                <span
-                  className={`px-2 py-0.5 text-[10px] font-extrabold rounded-full ${
-                    selectedReservation.status === 'APPROVED'
-                      ? 'bg-emerald-100 text-emerald-800'
-                      : selectedReservation.status === 'PENDING'
-                      ? 'bg-amber-100 text-amber-800'
-                      : 'bg-rose-100 text-rose-800'
-                  }`}
-                >
+                <span className="px-2.5 py-0.5 text-[10px] font-extrabold rounded-full bg-slate-900/10 text-slate-800">
                   {selectedReservation.status}
                 </span>
               </div>
-              <h2 className="text-lg font-black text-slate-900 dark:text-white mt-1">
+              <h2 className="text-lg font-extrabold text-slate-900 mt-1.5">
                 {selectedReservation.purpose}
               </h2>
             </div>
 
+            {/* 3-Card ML Insights Grid */}
+            <MlReservationInsightsStrip
+              reservation={selectedReservation}
+              room={rooms.find((r) => r.id === selectedReservation.roomId)}
+            />
+
             <div className="grid grid-cols-2 gap-3 text-xs">
-              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800">
-                <span className="text-slate-400 block mb-0.5">Nama Pemesan</span>
-                <span className="font-bold text-slate-800 dark:text-slate-200">
-                  {selectedReservation.userName}
-                </span>
+              <div className="p-3 rounded-2xl glass-pill">
+                <span className="text-slate-500 block mb-0.5">Nama Pemesan</span>
+                <span className="font-bold text-slate-900">{selectedReservation.userName}</span>
               </div>
-
-              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800">
-                <span className="text-slate-400 block mb-0.5">Unit / Lembaga</span>
-                <span className="font-bold text-slate-800 dark:text-slate-200">
-                  {selectedReservation.organization}
-                </span>
+              <div className="p-3 rounded-2xl glass-pill">
+                <span className="text-slate-500 block mb-0.5">Unit / Lembaga</span>
+                <span className="font-bold text-slate-900">{selectedReservation.organization}</span>
               </div>
-
-              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800">
-                <span className="text-slate-400 block mb-0.5">Ruangan</span>
-                <span className="font-bold text-slate-800 dark:text-slate-200">
+              <div className="p-3 rounded-2xl glass-pill">
+                <span className="text-slate-500 block mb-0.5">Ruangan</span>
+                <span className="font-bold text-slate-900">
                   {rooms.find((r) => r.id === selectedReservation.roomId)?.name}
                 </span>
               </div>
-
-              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800">
-                <span className="text-slate-400 block mb-0.5">Estimasi Hadir</span>
-                <span className="font-bold text-slate-800 dark:text-slate-200">
+              <div className="p-3 rounded-2xl glass-pill">
+                <span className="text-slate-500 block mb-0.5">Estimasi Hadir</span>
+                <span className="font-mono font-bold text-slate-900">
                   {selectedReservation.participantCount} Orang
                 </span>
               </div>
             </div>
 
-            <div className="p-3.5 rounded-xl bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900/50 text-xs">
-              <span className="text-slate-400 block mb-1">Jadwal Waktu:</span>
-              <span className="font-bold text-indigo-950 dark:text-indigo-200">
+            <div className="p-3.5 rounded-2xl bg-brand-mint/50 border border-teal-200 text-xs">
+              <span className="text-brand-tealDark font-bold block mb-0.5">Jadwal Waktu</span>
+              <span className="font-mono font-extrabold text-slate-900">
                 {formatDateTime(selectedReservation.startTime, selectedReservation.endTime)}
               </span>
             </div>
 
-            {selectedReservation.additionalFacilities && (
-              <div className="text-xs">
-                <span className="font-bold text-slate-700 dark:text-slate-300 block mb-1">
-                  Kebutuhan Fasilitas Tambahan:
-                </span>
-                <p className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                  {selectedReservation.additionalFacilities}
-                </p>
-              </div>
-            )}
+            {selectedReservation.attachmentFileName && (() => {
+              const attUrl = selectedReservation.attachmentUrl;
+              const isViewable = Boolean(attUrl && /^(https?:|data:|blob:)/.test(attUrl));
+              const isImage = Boolean(
+                isViewable &&
+                  (attUrl!.startsWith('data:image/') ||
+                    /\.(jpg|jpeg|png|gif|webp)$/i.test(selectedReservation.attachmentFileName))
+              );
+
+              return (
+                <div className="p-3.5 rounded-2xl glass-pill space-y-3 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-slate-800 flex items-center gap-2 min-w-0 truncate">
+                      <Paperclip className="w-4 h-4 text-brand-teal flex-shrink-0" />
+                      <span className="truncate">{selectedReservation.attachmentFileName}</span>
+                    </span>
+                    {isViewable ? (
+                      <div className="flex items-center gap-2 flex-shrink-0">
+                        <a
+                          href={attUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="px-3 py-1.5 rounded-xl bg-brand-mint text-brand-tealDark font-extrabold hover:brightness-95 transition-all"
+                        >
+                          Lihat Berkas
+                        </a>
+                        <a
+                          href={attUrl}
+                          download={selectedReservation.attachmentFileName}
+                          className="px-3 py-1.5 rounded-xl btn-teal text-white font-extrabold"
+                        >
+                          Unduh
+                        </a>
+                      </div>
+                    ) : (
+                      <span className="text-[11px] text-amber-700 font-semibold">
+                        Berkas belum tersinkron ke cloud
+                      </span>
+                    )}
+                  </div>
+
+                  {isImage && attUrl && (
+                    <div className="rounded-xl overflow-hidden border border-white/90 bg-white/60">
+                      <img
+                        src={attUrl}
+                        alt={selectedReservation.attachmentFileName}
+                        className="w-full max-h-56 object-contain bg-slate-100/70"
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {selectedReservation.notes && (
               <div className="text-xs">
-                <span className="font-bold text-slate-700 dark:text-slate-300 block mb-1">
-                  Catatan Pemohon:
-                </span>
-                <p className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                <span className="font-bold text-slate-700 block mb-1">Catatan Pemohon:</span>
+                <p className="p-3 rounded-2xl glass-pill text-slate-700">
                   {selectedReservation.notes}
                 </p>
               </div>
             )}
 
-            {/* Audit Logs for this reservation */}
+            {/* Audit Logs */}
             {logs.filter((l) => l.reservationId === selectedReservation.id).length > 0 && (
-              <div className="border-t border-slate-100 dark:border-slate-800 pt-3">
-                <h4 className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5 mb-2">
-                  <History className="w-3.5 h-3.5 text-indigo-600" />
+              <div className="border-t border-slate-200/70 pt-3">
+                <h4 className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5 mb-2">
+                  <History className="w-3.5 h-3.5 text-brand-teal" />
                   Rekam Jejak Persetujuan (Audit Trail)
                 </h4>
                 <div className="space-y-1.5">
                   {logs
                     .filter((l) => l.reservationId === selectedReservation.id)
                     .map((log) => (
-                      <div
-                        key={log.id}
-                        className="p-2 rounded-lg bg-slate-50 dark:bg-slate-800 text-[11px] space-y-0.5"
-                      >
-                        <div className="flex items-center justify-between text-slate-400">
+                      <div key={log.id} className="p-2.5 rounded-xl glass-pill text-[11px]">
+                        <div className="flex items-center justify-between text-slate-500">
                           <span>Oleh: {log.adminName}</span>
-                          <span>{new Date(log.createdAt).toLocaleString('id-ID')}</span>
+                          <span className="font-mono">
+                            {new Date(log.createdAt).toLocaleString('id-ID')}
+                          </span>
                         </div>
-                        <div className="font-semibold text-slate-700 dark:text-slate-200">
-                          Status: {log.previousStatus} &rarr; {log.newStatus}
+                        <div className="font-bold text-slate-900 mt-0.5">
+                          {log.previousStatus} &rarr; {log.newStatus}
                         </div>
                         {log.reason && (
-                          <div className="text-slate-500 italic">"Catatan: {log.reason}"</div>
+                          <div className="text-slate-600 italic">&ldquo;{log.reason}&rdquo;</div>
                         )}
                       </div>
                     ))}
@@ -446,20 +471,19 @@ export const ApprovalsView = () => {
               </div>
             )}
 
-            {/* Modal Actions */}
             {selectedReservation.status === 'PENDING' && (
-              <div className="flex items-center gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
+              <div className="grid grid-cols-2 gap-3 pt-2">
                 <button
                   onClick={() => handleOpenReject(selectedReservation)}
-                  className="flex-1 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 font-bold text-xs transition-colors"
+                  className="py-3 rounded-2xl bg-white border border-rose-300 text-rose-700 hover:bg-rose-50 font-extrabold text-xs"
                 >
                   Tolak Pengajuan
                 </button>
                 <button
                   onClick={() => handleApprove(selectedReservation)}
-                  className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-md shadow-emerald-600/20 transition-colors"
+                  className="py-3 rounded-2xl btn-teal font-extrabold text-xs"
                 >
-                  Setujui Pengajuan
+                  Setujui Reservasi
                 </button>
               </div>
             )}
@@ -467,44 +491,38 @@ export const ApprovalsView = () => {
         </div>
       )}
 
-      {/* Reject Reason Modal */}
+      {/* Mandatory Reason Rejection Modal */}
       {rejectModalOpen && selectedReservation && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 space-y-4 border border-slate-200 dark:border-slate-800 shadow-2xl relative">
-            <h3 className="text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
-              <AlertTriangle className="w-5 h-5 text-rose-500" />
-              Tolak Pengajuan Reservasi
-            </h3>
-            <p className="text-xs text-slate-500 leading-relaxed">
-              Sesuai PRD Section 8.5, penolakan pengajuan <strong>wajib menyertakan alasan</strong> yang jelas agar dapat dipahami oleh pemesan.
-            </p>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                Alasan Penolakan <span className="text-rose-500">*</span>
-              </label>
-              <textarea
-                required
-                rows={3}
-                value={rejectionReason}
-                onChange={(e) => setRejectionReason(e.target.value)}
-                placeholder="Contoh: Ruangan dialokasikan untuk visitasi asesor akreditasi internasional."
-                className="w-full px-3.5 py-2.5 text-xs rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-rose-500"
-              />
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-md">
+          <div className="glass-dock rounded-[28px] max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center gap-2.5 text-rose-700">
+              <AlertTriangle className="w-5 h-5" />
+              <h3 className="text-base font-extrabold text-slate-900">Tolak Pengajuan Reservasi</h3>
             </div>
-
-            <div className="flex items-center gap-2 pt-2">
+            <p className="text-xs text-slate-600">
+              Pengajuan <span className="font-mono font-bold">{selectedReservation.id}</span> oleh{' '}
+              <strong>{selectedReservation.userName}</strong>. Masukkan alasan penolakan resmi:
+            </p>
+            <textarea
+              rows={3}
+              required
+              value={rejectionReason}
+              onChange={(e) => setRejectionReason(e.target.value)}
+              placeholder="Contoh: Ruangan dijadwalkan untuk kalibrasi peralatan laboratorium pada jam tersebut."
+              className="w-full p-3 text-xs rounded-2xl glass-input text-slate-900"
+            />
+            <div className="grid grid-cols-2 gap-2.5">
               <button
                 onClick={() => setRejectModalOpen(false)}
-                className="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors"
+                className="py-2.5 rounded-xl glass-pill text-slate-700 font-bold text-xs"
               >
                 Batal
               </button>
               <button
                 onClick={handleConfirmReject}
-                className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-md shadow-rose-600/20 transition-colors"
+                className="py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-xs shadow-md"
               >
-                Konfirmasi Penolakan
+                Konfirmasi Tolak
               </button>
             </div>
           </div>

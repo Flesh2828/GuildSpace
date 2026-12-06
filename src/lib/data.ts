@@ -1,4 +1,15 @@
-import { User, Room, Reservation, ReservationLog, InAppNotification } from '@/types';
+import {
+  User,
+  Room,
+  Reservation,
+  ReservationLog,
+  InAppNotification,
+  Guild,
+  RoomUnavailability,
+  IntegrationWebhookConfig,
+  ExternalNotificationLog,
+  ReportAutoSchedule,
+} from '@/types';
 
 export const INITIAL_USERS: User[] = [
   {
@@ -70,6 +81,9 @@ export const INITIAL_ROOMS: Room[] = [
     closingHour: '18:00',
     imageUrl: 'https://images.unsplash.com/photo-1517457373958-b7bdd4587205?auto=format&fit=crop&w=800&q=80',
     description: 'Ruangan serbaguna skala besar untuk seminar nasional, simposium ilmiah, kuliah tamu, dan pelantikan organisasi mahasiswa.',
+    latitude: -7.770717,
+    longitude: 110.377724,
+    geofenceRadiusMeters: 75,
   },
   {
     id: 'room-lab-ai',
@@ -83,6 +97,9 @@ export const INITIAL_ROOMS: Room[] = [
     closingHour: '17:00',
     imageUrl: 'https://images.unsplash.com/photo-1562774053-701939374585?auto=format&fit=crop&w=800&q=80',
     description: 'Ruang komputasi berkecepatan tinggi cocok untuk workshop pemrograman, pelatihan data science, dan sertifikasi IT.',
+    latitude: -7.77121,
+    longitude: 110.37831,
+    geofenceRadiusMeters: 60,
   },
   {
     id: 'room-smart-class',
@@ -96,6 +113,9 @@ export const INITIAL_ROOMS: Room[] = [
     closingHour: '17:00',
     imageUrl: 'https://images.unsplash.com/photo-1580582932707-520aed937b7b?auto=format&fit=crop&w=800&q=80',
     description: 'Ruang kelas modern dengan fasilitas pembelajaran interaktif dan siaran langsung kuliah hibrida.',
+    latitude: -7.77034,
+    longitude: 110.37885,
+    geofenceRadiusMeters: 65,
   },
   {
     id: 'room-rapat-senat',
@@ -109,6 +129,9 @@ export const INITIAL_ROOMS: Room[] = [
     closingHour: '18:00',
     imageUrl: 'https://images.unsplash.com/photo-1497366216548-37526070297c?auto=format&fit=crop&w=800&q=80',
     description: 'Ruang rapat representatif khusus pimpinan, dewan pertimbangan, dan koordinasi antar fakultas.',
+    latitude: -7.77078,
+    longitude: 110.37761,
+    geofenceRadiusMeters: 50,
   },
   {
     id: 'room-aula-student',
@@ -122,6 +145,9 @@ export const INITIAL_ROOMS: Room[] = [
     closingHour: '20:00',
     imageUrl: 'https://images.unsplash.com/photo-1511578314322-379afb476865?auto=format&fit=crop&w=800&q=80',
     description: 'Pusat aktivitas ormawa untuk latihan seni, musyawarah besar, bazar dalam ruangan, dan expo UKM.',
+    latitude: -7.77165,
+    longitude: 110.37692,
+    geofenceRadiusMeters: 80,
   },
   {
     id: 'room-diskusi-library',
@@ -135,6 +161,9 @@ export const INITIAL_ROOMS: Room[] = [
     closingHour: '16:30',
     imageUrl: 'https://images.unsplash.com/photo-1577495508048-b635879837f1?auto=format&fit=crop&w=800&q=80',
     description: 'Ruang kedap suara untuk diskusi kelompok terfokus, bimbingan tugas akhir, dan rapat kerja kepanitiaan kecil.',
+    latitude: -7.77012,
+    longitude: 110.37715,
+    geofenceRadiusMeters: 55,
   },
 ];
 
@@ -318,3 +347,196 @@ export const INITIAL_NOTIFICATIONS: InAppNotification[] = [
     createdAt: formatDateWithTime(0, 8, 45),
   },
 ];
+
+export const INITIAL_GUILDS: Guild[] = [
+  {
+    id: 'guild-dpm',
+    name: 'Dewan Perwakilan Mahasiswa (DPM)',
+    category: 'HIMPUNAN',
+    description: 'Komunitas legislatif dan koordinasi antar ormawa kampus untuk sidang pleno, rapat kerja, dan kolaborasi ruang bersama.',
+    inviteCode: 'DPM-2026',
+    discordWebhookUrl: 'https://discord.com/api/webhooks/demo-dpm-guildspace',
+    whatsappGroupId: 'Grup WA Pengurus DPM 2026',
+    createdBy: 'usr-mhs1',
+    createdAt: formatDateWithTime(-30, 9, 0),
+    members: [
+      {
+        id: 'gm-1',
+        guildId: 'guild-dpm',
+        userId: 'usr-mhs1',
+        userName: 'Xiao Xiu',
+        userEmail: 'xiaoxiu@guildspace.ac.id',
+        role: 'LEADER',
+        joinedAt: formatDateWithTime(-30, 9, 0),
+      },
+      {
+        id: 'gm-2',
+        guildId: 'guild-dpm',
+        userId: 'usr-admin',
+        userName: 'Dr. Xiao Xiu, M.Kom',
+        userEmail: 'admin@guildspace.ac.id',
+        role: 'ADMIN',
+        joinedAt: formatDateWithTime(-28, 10, 0),
+      },
+    ],
+    agendas: [
+      {
+        id: 'ag-1',
+        guildId: 'guild-dpm',
+        title: 'Sidang Pleno Himpunan & Koordinasi Ormawa',
+        description: 'Pembahasan kalender kegiatan semester dan alokasi ruang bersama UKM.',
+        startTime: formatDateWithTime(0, 9, 0),
+        endTime: formatDateWithTime(0, 12, 0),
+        roomId: 'room-auditorium',
+        reservationId: 'GS-101',
+        notifyExternal: true,
+        createdBy: 'usr-mhs1',
+        createdAt: formatDateWithTime(-2, 9, 30),
+      },
+      {
+        id: 'ag-2',
+        guildId: 'guild-dpm',
+        title: 'Rapat Evaluasi Program Kerja Triwulan',
+        description: 'Evaluasi capaian divisi dan sinkronisasi jadwal kegiatan bulan depan.',
+        startTime: formatDateWithTime(3, 14, 0),
+        endTime: formatDateWithTime(3, 16, 0),
+        notifyExternal: true,
+        createdBy: 'usr-mhs1',
+        createdAt: formatDateWithTime(-1, 11, 0),
+      },
+    ],
+  },
+  {
+    id: 'guild-ai-ds',
+    name: 'AI & Data Science Study Guild',
+    category: 'KOMUNITAS',
+    description: 'Kelompok belajar riset Sains Data, Machine Learning, dan proyek tugas akhir Fakultas Sains & Teknologi.',
+    inviteCode: 'AIDS-2026',
+    discordWebhookUrl: 'https://discord.com/api/webhooks/demo-aids-guildspace',
+    whatsappGroupId: 'Grup WA Study Guild Sains Data',
+    createdBy: 'usr-dosen',
+    createdAt: formatDateWithTime(-20, 14, 0),
+    members: [
+      {
+        id: 'gm-3',
+        guildId: 'guild-ai-ds',
+        userId: 'usr-dosen',
+        userName: 'Dr. Maya Anggraini, S.T., M.T.',
+        userEmail: 'dosen@guildspace.ac.id',
+        role: 'LEADER',
+        joinedAt: formatDateWithTime(-20, 14, 0),
+      },
+      {
+        id: 'gm-4',
+        guildId: 'guild-ai-ds',
+        userId: 'usr-mhs1',
+        userName: 'Xiao Xiu',
+        userEmail: 'xiaoxiu@guildspace.ac.id',
+        role: 'MEMBER',
+        joinedAt: formatDateWithTime(-18, 16, 0),
+      },
+    ],
+    agendas: [
+      {
+        id: 'ag-3',
+        guildId: 'guild-ai-ds',
+        title: 'Workshop Feature Engineering & Time-Series Forecasting',
+        description: 'Sesi hands-on analisis dataset utilisasi ruang kampus untuk proyek Sains Data.',
+        startTime: formatDateWithTime(2, 13, 0),
+        endTime: formatDateWithTime(2, 15, 30),
+        roomId: 'room-lab-ai',
+        notifyExternal: true,
+        createdBy: 'usr-dosen',
+        createdAt: formatDateWithTime(-1, 8, 0),
+      },
+    ],
+  },
+  {
+    id: 'guild-ukm-seni',
+    name: 'UKM Seni & Kreativitas Kampus',
+    category: 'UKM',
+    description: 'Wadah latihan musik, teater, tari, dan persiapan festival seni mahasiswa tahunan.',
+    inviteCode: 'SENI-2026',
+    whatsappGroupId: 'Grup WA UKM Seni Kampus',
+    createdBy: 'usr-staf',
+    createdAt: formatDateWithTime(-15, 11, 0),
+    members: [
+      {
+        id: 'gm-5',
+        guildId: 'guild-ukm-seni',
+        userId: 'usr-staf',
+        userName: 'Hendra Gunawan, S.AP.',
+        userEmail: 'staf@guildspace.ac.id',
+        role: 'LEADER',
+        joinedAt: formatDateWithTime(-15, 11, 0),
+      },
+    ],
+    agendas: [],
+  },
+];
+
+export const INITIAL_UNAVAILABILITIES: RoomUnavailability[] = [
+  {
+    id: 'acad-init-1',
+    roomId: 'room-smart-class',
+    startTime: formatDateWithTime(0, 8, 0),
+    endTime: formatDateWithTime(0, 10, 30),
+    reason: 'Kuliah Reguler: IF201 - Fundamen Sains Data (Kelas A)',
+    source: 'ACADEMIC_SYNC',
+    courseCode: 'IF201',
+    courseName: 'Fundamen Sains Data',
+    lecturer: 'Dr. Maya Anggraini, S.T., M.T.',
+    semester: 'Ganjil 2026/2027',
+    syncedAt: formatDateWithTime(0, 6, 0),
+    createdAt: formatDateWithTime(0, 6, 0),
+  },
+  {
+    id: 'acad-init-2',
+    roomId: 'room-lab-ai',
+    startTime: formatDateWithTime(0, 13, 0),
+    endTime: formatDateWithTime(0, 15, 30),
+    reason: 'Praktikum Reguler: IF304 - Pembelajaran Mesin Terapan',
+    source: 'ACADEMIC_SYNC',
+    courseCode: 'IF304',
+    courseName: 'Pembelajaran Mesin Terapan',
+    lecturer: 'Dr. Xiao Xiu, M.Kom',
+    semester: 'Ganjil 2026/2027',
+    syncedAt: formatDateWithTime(0, 6, 0),
+    createdAt: formatDateWithTime(0, 6, 0),
+  },
+];
+
+export const INITIAL_INTEGRATIONS: IntegrationWebhookConfig[] = [
+  {
+    id: 'int-discord-main',
+    channel: 'DISCORD',
+    label: 'Discord Server Komunitas Kampus',
+    webhookUrl: 'https://discord.com/api/webhooks/sandbox-demo-guildspace',
+    targetGroup: '#pengumuman-ruang-guildspace',
+    enabled: true,
+    events: ['BOOKING_CREATED', 'BOOKING_APPROVED', 'AUTO_RELEASE', 'GUILD_AGENDA', 'REPORT_SUMMARY'],
+    updatedAt: formatDateWithTime(0, 7, 0),
+  },
+];
+
+export const INITIAL_EXTERNAL_LOGS: ExternalNotificationLog[] = [
+  {
+    id: 'ext-log-1',
+    channel: 'DISCORD',
+    eventType: 'BOOKING_APPROVED',
+    recipient: '#pengumuman-ruang-guildspace',
+    title: 'Reservasi GS-101 Disetujui',
+    payloadPreview:
+      '[Discord Embed -> #pengumuman-ruang-guildspace] **Reservasi GS-101 Disetujui**\nAuditorium Utama Graha Wiyata siap digunakan untuk Sidang Pleno Himpunan. Jangan lupa QR Check-In maksimal 15 menit setelah mulai!',
+    status: 'SIMULATED',
+    createdAt: formatDateWithTime(-1, 14, 1),
+  },
+];
+
+export const INITIAL_REPORT_SCHEDULE: ReportAutoSchedule = {
+  enabled: true,
+  frequency: 'WEEKLY',
+  format: 'PDF',
+  notifyChannel: 'BOTH',
+  lastExportedAt: formatDateWithTime(-1, 17, 0),
+};
