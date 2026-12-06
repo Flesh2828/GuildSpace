@@ -5,7 +5,7 @@
 
 -- 1. ENUM DEFINITIONS
 CREATE TYPE user_role AS ENUM ('ADMIN', 'MAHASISWA', 'DOSEN', 'STAF');
-CREATE TYPE reservation_status AS ENUM ('PENDING', 'APPROVED', 'REJECTED', 'CANCELLED', 'COMPLETED');
+CREATE TYPE reservation_status AS ENUM ('PENDING', 'APPROVED', 'IN_USE', 'REJECTED', 'CANCELLED', 'CANCELLED_GHOST', 'COMPLETED');
 CREATE TYPE room_status AS ENUM ('ACTIVE', 'INACTIVE', 'MAINTENANCE');
 CREATE TYPE notification_type AS ENUM ('INFO', 'SUCCESS', 'WARNING', 'DANGER');
 
@@ -18,6 +18,9 @@ CREATE TABLE public.profiles (
     department TEXT,
     phone TEXT,
     avatar_url TEXT,
+    nim_nip TEXT UNIQUE,
+    auth_provider TEXT NOT NULL DEFAULT 'EMAIL',
+    sso_verified BOOLEAN NOT NULL DEFAULT false,
     created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now()),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now())
 );
@@ -58,6 +61,9 @@ CREATE TABLE public.rooms (
     description TEXT,
     base_kwh_per_hour NUMERIC(6, 2) DEFAULT 1.50, -- Linear Reg: Daya rata-rata kWh/jam
     room_type TEXT DEFAULT 'KELAS',               -- SVM/Linear Reg: 'LAB', 'KELAS', 'AUDITORIUM'
+    latitude DOUBLE PRECISION DEFAULT -7.770717,
+    longitude DOUBLE PRECISION DEFAULT 110.377724,
+    geofence_radius_meters INT NOT NULL DEFAULT 75,
     created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now())
 );
 
@@ -75,6 +81,13 @@ CREATE TABLE public.reservations (
     additional_facilities TEXT,
     notes TEXT,
     status reservation_status NOT NULL DEFAULT 'PENDING',
+    guild_id TEXT,
+    checked_in_at TIMESTAMPTZ,
+    check_in_lat DOUBLE PRECISION,
+    check_in_lng DOUBLE PRECISION,
+    check_in_distance_meters DOUBLE PRECISION,
+    dynamic_qr_token TEXT,
+    auto_released_at TIMESTAMPTZ,
     -- Machine Learning (ML) Inference Analytics & Recommendation Columns:
     auto_category TEXT,                      -- Naive Bayes: 'AKADEMIK', 'ORMAWA', 'SEMINAR', 'UMUM'
     is_spam BOOLEAN DEFAULT false,           -- Naive Bayes: Flag deteksi teks spam/tidak layak
@@ -114,6 +127,85 @@ CREATE TABLE public.notifications (
     message TEXT NOT NULL,
     type notification_type NOT NULL DEFAULT 'INFO',
     is_read BOOLEAN NOT NULL DEFAULT false,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now())
+);
+
+-- 6B. GUILD HUB (KOMUNITAS, ANGGOTA, AGENDA)
+CREATE TABLE public.guilds (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'KOMUNITAS',
+    description TEXT NOT NULL,
+    invite_code TEXT NOT NULL UNIQUE,
+    discord_webhook_url TEXT,
+    whatsapp_group_id TEXT,
+    created_by TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now())
+);
+
+CREATE TABLE public.guild_members (
+    id TEXT PRIMARY KEY,
+    guild_id TEXT NOT NULL REFERENCES public.guilds(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL,
+    user_name TEXT NOT NULL,
+    user_email TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'MEMBER', -- 'LEADER', 'ADMIN', 'MEMBER'
+    joined_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now()),
+    UNIQUE (guild_id, user_id)
+);
+
+CREATE TABLE public.guild_agendas (
+    id TEXT PRIMARY KEY,
+    guild_id TEXT NOT NULL REFERENCES public.guilds(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    description TEXT,
+    start_time TIMESTAMPTZ NOT NULL,
+    end_time TIMESTAMPTZ NOT NULL,
+    room_id TEXT,
+    reservation_id TEXT,
+    notify_external BOOLEAN NOT NULL DEFAULT true,
+    created_by TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now())
+);
+
+-- 6C. SINKRONISASI JADWAL AKADEMIK / SARPRAS
+CREATE TABLE public.room_unavailability (
+    id TEXT PRIMARY KEY,
+    room_id UUID NOT NULL REFERENCES public.rooms(id) ON DELETE CASCADE,
+    start_time TIMESTAMPTZ NOT NULL,
+    end_time TIMESTAMPTZ NOT NULL,
+    reason TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'ACADEMIC_SYNC', -- 'ACADEMIC_SYNC', 'SARPRAS_MANUAL'
+    course_code TEXT,
+    course_name TEXT,
+    lecturer TEXT,
+    semester TEXT,
+    synced_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now()),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now())
+);
+
+CREATE INDEX idx_room_unavailability_time ON public.room_unavailability (room_id, start_time, end_time);
+
+-- 6D. INTEGRASI BOT WHATSAPP & DISCORD
+CREATE TABLE public.integration_webhooks (
+    id TEXT PRIMARY KEY,
+    channel TEXT NOT NULL, -- 'WHATSAPP', 'DISCORD'
+    guild_id TEXT,
+    label TEXT NOT NULL,
+    webhook_url TEXT NOT NULL,
+    target_group TEXT NOT NULL,
+    enabled BOOLEAN NOT NULL DEFAULT true,
+    events JSONB NOT NULL DEFAULT '[]'::jsonb,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now())
+);
+
+CREATE TABLE public.external_notification_logs (
+    id TEXT PRIMARY KEY,
+    channel TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    recipient TEXT NOT NULL,
+    payload_preview TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'SIMULATED',
     created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc', now())
 );
 

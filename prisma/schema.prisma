@@ -18,53 +18,68 @@ model User {
   role         String        // 'ADMIN', 'MAHASISWA', 'DOSEN', 'STAF'
   department   String?
   phone        String?
+  nimNip       String?       @unique @map("nim_nip")
+  authProvider String        @default("EMAIL") @map("auth_provider") // 'EMAIL', 'CAMPUS_SSO', 'GCP_GOOGLE', 'SUPABASE_AUTH'
+  ssoVerified  Boolean       @default(false) @map("sso_verified")
   createdAt    DateTime      @default(now()) @map("created_at")
 
-  reservations Reservation[]
-  logs         ReservationLog[]
-  notifications InAppNotification[]
+  reservations     Reservation[]
+  logs             ReservationLog[]
+  notifications    InAppNotification[]
+  guildMemberships GuildMember[]
 
   @@map("users")
 }
 
 model Room {
-  id           String               @id @default(uuid())
-  name         String
-  building     String
-  floor        Int                  @default(1)
-  capacity     Int
-  facilities   String               // JSON array of strings
-  status       String               @default("ACTIVE") // 'ACTIVE', 'INACTIVE', 'MAINTENANCE'
-  openingHour  String               @default("08:00")  @map("opening_hour")
-  closingHour  String               @default("17:00")  @map("closing_hour")
-  imageUrl     String?              @map("image_url")
-  description  String?
-  createdAt    DateTime             @default(now()) @map("created_at")
+  id                   String               @id @default(uuid())
+  name                 String
+  building             String
+  floor                Int                  @default(1)
+  capacity             Int
+  facilities           String               // JSON array of strings
+  status               String               @default("ACTIVE") // 'ACTIVE', 'INACTIVE', 'MAINTENANCE'
+  openingHour          String               @default("08:00")  @map("opening_hour")
+  closingHour          String               @default("17:00")  @map("closing_hour")
+  imageUrl             String?              @map("image_url")
+  description          String?
+  latitude             Float?
+  longitude            Float?
+  geofenceRadiusMeters Int                  @default(75) @map("geofence_radius_meters")
+  createdAt            DateTime             @default(now()) @map("created_at")
 
-  reservations    Reservation[]
+  reservations     Reservation[]
   unavailabilities RoomUnavailability[]
 
   @@map("rooms")
 }
 
 model Reservation {
-  id                   String           @id // Unique code e.g. RB-202609-001
-  userId               String           @map("user_id")
-  roomId               String           @map("room_id")
-  userName             String           @map("user_name")
-  organization         String
-  startTime            DateTime         @map("start_time")
-  endTime              DateTime         @map("end_time")
-  purpose              String
-  participantCount     Int              @map("participant_count")
-  additionalFacilities String?          @map("additional_facilities")
-  notes                String?
-  status               String           @default("PENDING") // 'PENDING', 'APPROVED', 'REJECTED', 'CANCELLED', 'COMPLETED'
-  createdAt            DateTime         @default(now()) @map("created_at")
-  updatedAt            DateTime         @updatedAt @map("updated_at")
+  id                    String           @id // Unique code e.g. GS-101
+  userId                String           @map("user_id")
+  roomId                String           @map("room_id")
+  guildId               String?          @map("guild_id")
+  userName              String           @map("user_name")
+  organization          String
+  startTime             DateTime         @map("start_time")
+  endTime               DateTime         @map("end_time")
+  purpose               String
+  participantCount      Int              @map("participant_count")
+  additionalFacilities  String?          @map("additional_facilities")
+  notes                 String?
+  status                String           @default("PENDING") // 'PENDING', 'APPROVED', 'IN_USE', 'REJECTED', 'CANCELLED', 'CANCELLED_GHOST', 'COMPLETED'
+  checkedInAt           DateTime?        @map("checked_in_at")
+  checkInLat            Float?           @map("check_in_lat")
+  checkInLng            Float?           @map("check_in_lng")
+  checkInDistanceMeters Float?           @map("check_in_distance_meters")
+  dynamicQrToken        String?          @map("dynamic_qr_token")
+  autoReleasedAt        DateTime?        @map("auto_released_at")
+  createdAt             DateTime         @default(now()) @map("created_at")
+  updatedAt             DateTime         @updatedAt @map("updated_at")
 
   user                 User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   room                 Room             @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  guild                Guild?           @relation(fields: [guildId], references: [id], onDelete: SetNull)
   logs                 ReservationLog[]
 
   @@index([roomId, startTime, endTime])
@@ -87,16 +102,99 @@ model ReservationLog {
 }
 
 model RoomUnavailability {
-  id        String   @id @default(uuid())
-  roomId    String   @map("room_id")
-  startTime DateTime @map("start_time")
-  endTime   DateTime @map("end_time")
-  reason    String
-  createdAt DateTime @default(now()) @map("created_at")
+  id         String    @id @default(uuid())
+  roomId     String    @map("room_id")
+  startTime  DateTime  @map("start_time")
+  endTime    DateTime  @map("end_time")
+  reason     String
+  source     String    @default("SARPRAS_MANUAL") // 'ACADEMIC_SYNC', 'SARPRAS_MANUAL'
+  courseCode String?   @map("course_code")
+  courseName String?   @map("course_name")
+  lecturer   String?
+  semester   String?
+  syncedAt   DateTime? @map("synced_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
 
   room      Room     @relation(fields: [roomId], references: [id], onDelete: Cascade)
 
+  @@index([roomId, startTime, endTime])
   @@map("room_unavailability")
+}
+
+model Guild {
+  id                String        @id @default(uuid())
+  name              String
+  category          String        // 'UKM', 'HIMPUNAN', 'KOMUNITAS', 'TIM_PROYEK', 'LAB'
+  description       String
+  inviteCode        String        @unique @map("invite_code")
+  discordWebhookUrl String?       @map("discord_webhook_url")
+  whatsappGroupId   String?       @map("whatsapp_group_id")
+  createdBy         String        @map("created_by")
+  createdAt         DateTime      @default(now()) @map("created_at")
+
+  members      GuildMember[]
+  agendas      GuildAgenda[]
+  reservations Reservation[]
+
+  @@map("guilds")
+}
+
+model GuildMember {
+  id       String   @id @default(uuid())
+  guildId  String   @map("guild_id")
+  userId   String   @map("user_id")
+  role     String   @default("MEMBER") // 'LEADER', 'ADMIN', 'MEMBER'
+  joinedAt DateTime @default(now()) @map("joined_at")
+
+  guild Guild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([guildId, userId])
+  @@map("guild_members")
+}
+
+model GuildAgenda {
+  id             String   @id @default(uuid())
+  guildId        String   @map("guild_id")
+  title          String
+  description    String?
+  startTime      DateTime @map("start_time")
+  endTime        DateTime @map("end_time")
+  roomId         String?  @map("room_id")
+  reservationId  String?  @map("reservation_id")
+  notifyExternal Boolean  @default(true) @map("notify_external")
+  createdBy      String   @map("created_by")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  guild Guild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+
+  @@map("guild_agendas")
+}
+
+model IntegrationWebhook {
+  id          String   @id @default(uuid())
+  channel     String   // 'WHATSAPP', 'DISCORD'
+  guildId     String?  @map("guild_id")
+  label       String
+  webhookUrl  String   @map("webhook_url")
+  targetGroup String   @map("target_group")
+  enabled     Boolean  @default(true)
+  events      String   // JSON array of event types
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("integration_webhooks")
+}
+
+model ExternalNotificationLog {
+  id             String   @id @default(uuid())
+  channel        String   // 'WHATSAPP', 'DISCORD'
+  eventType      String   @map("event_type")
+  recipient      String
+  payloadPreview String   @map("payload_preview")
+  status         String   // 'SENT', 'SIMULATED', 'FAILED'
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@map("external_notification_logs")
 }
 
 model InAppNotification {
