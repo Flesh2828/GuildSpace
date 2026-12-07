@@ -96,6 +96,12 @@ export const MlSmartApprovalBadge = ({
             Spam / Deskripsi Kurang Valid
           </span>
         )}
+        {svm.isRoomMismatch && (
+          <span className="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-rose-500/15 text-rose-800 border border-rose-200 inline-flex items-center gap-1">
+            <AlertTriangle className="w-3 h-3" />
+            Tidak Sesuai Ruangan
+          </span>
+        )}
       </div>
 
       {svm.reasons.length > 0 && (

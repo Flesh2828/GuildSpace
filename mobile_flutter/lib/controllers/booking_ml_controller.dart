@@ -21,6 +21,7 @@ class BookingMlController extends ChangeNotifier {
     required int pastNoShowCount,
     required String purpose,
     String? roomType,
+    String? roomName,
     String? notes,
   }) {
     _debounceTimer?.cancel();
@@ -46,6 +47,7 @@ class BookingMlController extends ChangeNotifier {
           pastNoShowCount: pastNoShowCount,
           purpose: purpose,
           roomType: roomType,
+          roomName: roomName,
           notes: notes,
         );
         _prediction = result;

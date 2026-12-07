@@ -10,9 +10,23 @@ export interface NaiveBayesResult {
   filterMessage: string;
 }
 
+export interface RoomCompatibilityResult {
+  isMismatch: boolean;
+  mismatchType:
+    | 'COMPATIBLE'
+    | 'INDOOR_SPORTS'
+    | 'NON_ACADEMIC_RECREATION'
+    | 'ARTS_IN_WRONG_ROOM'
+    | 'COMPUTING_IN_MEETING_ROOM';
+  mismatchScore: number;
+  reason: string;
+}
+
 export interface SvmResult {
   recommendation: MlApprovalRecommendation;
   hasConflictRisk: boolean;
+  isRoomMismatch: boolean;
+  roomMismatchReason?: string;
   marginConfidence: number;
   reasons: string[];
 }
@@ -74,7 +88,7 @@ const KNOWN_CAMPUS_WORDS = new Set([
   'penelitian', 'bimbingan', 'asistensi', 'responsi', 'tutorial', 'ujian', 'uts',
   'uas', 'wisuda', 'sosialisasi', 'musyawarah', 'pleno', 'evaluasi', 'sharing',
   'session', 'mentoring', 'lomba', 'kompetisi', 'latihan', 'musik', 'teater',
-  'paduan', 'suara', 'futsal', 'basket', 'robotika', 'coding', 'hackathon',
+  'paduan', 'suara', 'robotika', 'coding', 'hackathon',
   'pengabdian', 'masyarakat', 'kkn', 'konsultasi', 'proyek', 'presentasi', 'demo',
   'komunitas', 'guild', 'divisi', 'departemen', 'fakultas', 'prodi', 'jurusan',
   'informatika', 'teknik', 'ekonomi', 'hukum', 'psikologi', 'kedokteran', 'matakuliah',
@@ -100,6 +114,83 @@ const EXPLICIT_SPAM_WORDS = new Set([
   'peminjaman biasa', 'biasa', 'apa aja', 'bebas', 'terserah', 'kosong', 'null',
   'none', 'spam', 'anjay', 'bosen', 'hehehe',
 ]);
+
+const ADMIN_MEETING_RE =
+  /\b(rapat|koordinasi|musyawarah|pelantikan|evaluasi|briefing|persiapan|mubes|pleno|seminar|workshop|sosialisasi)\b/i;
+
+const SPORTS_PHYSICAL_RE =
+  /\b(futsal|futsalan|basket|sepak\s*bola|main\s+bola|badminton|bulutangkis|voli|renang|senam|jogging|lari|sparring|silat|karate|taekwondo|gym|fitness|tenis\s+meja|olahraga\s+lapangan)\b/i;
+
+const RECREATION_PRIVATE_RE =
+  /\b(tidur(\s+siang)?|rebahan|nongkrong|nongki|ngopi\s+santai|makan\s+siang|masak|bakar\s*bakar|bbq|karaoke|pesta\s+ulang\s+tahun|party|main\s+game|main\s+ml|mobile\s+legends|valorant|push\s+rank|main\s+ps|nonton\s+bola|nobar|pacaran|jualan|bazar\s+makanan)\b/i;
+
+const PERFORMING_ARTS_RE =
+  /\b(band|drum|musik|konser|teater|pentas\s+seni|tari|paduan\s+suara|drama|akustik|orkestra)\b/i;
+
+const HEAVY_COMPUTING_RE =
+  /\b(praktikum\s+(komputer|jaringan|ai|coding|pemrograman|basis\s+data|sains\s+data)|deep\s+learning\s+gpu|training\s+gpu|sertifikasi\s+(it|komputer)|instalasi\s+server|coding\s+lab)\b/i;
+
+export function evaluateRoomCompatibility(
+  purpose: string,
+  roomType: RoomType | string,
+  roomName: string = ''
+): RoomCompatibilityResult {
+  const clean = purpose.trim().toLowerCase();
+  const rtype = String(roomType || 'KELAS').toUpperCase();
+  const rnameLower = roomName.toLowerCase();
+  const isAdminMeeting = ADMIN_MEETING_RE.test(clean);
+
+  if (SPORTS_PHYSICAL_RE.test(clean) && !isAdminMeeting) {
+    return {
+      isMismatch: true,
+      mismatchType: 'INDOOR_SPORTS',
+      mismatchScore: 1.0,
+      reason: `Aktivitas olahraga fisik tidak sesuai untuk ruang indoor (${
+        roomName || rtype
+      }); gunakan GOR atau lapangan olahraga kampus.`,
+    };
+  }
+
+  if (RECREATION_PRIVATE_RE.test(clean) && !isAdminMeeting) {
+    return {
+      isMismatch: true,
+      mismatchType: 'NON_ACADEMIC_RECREATION',
+      mismatchScore: 1.0,
+      reason:
+        'Aktivitas rekreasi pribadi atau non-akademik tidak diperbolehkan untuk reservasi ruang fasilitas kampus.',
+    };
+  }
+
+  const isArtsVenue =
+    rtype === 'AUDITORIUM' || rnameLower.includes('aula') || rnameLower.includes('seni');
+  if (PERFORMING_ARTS_RE.test(clean) && !isAdminMeeting && !isArtsVenue) {
+    return {
+      isMismatch: true,
+      mismatchType: 'ARTS_IN_WRONG_ROOM',
+      mismatchScore: 1.0,
+      reason: `Latihan musik/seni tidak sesuai untuk ruang ${rtype} (${
+        roomName || 'ruang ini'
+      }); gunakan Auditorium atau Aula Kemahasiswaan & Seni.`,
+    };
+  }
+
+  if (HEAVY_COMPUTING_RE.test(clean) && rtype === 'RAPAT') {
+    return {
+      isMismatch: true,
+      mismatchType: 'COMPUTING_IN_MEETING_ROOM',
+      mismatchScore: 0.85,
+      reason:
+        'Praktikum komputasi/PC membutuhkan Lab Komputer dan tidak tersedia pada Ruang Rapat.',
+    };
+  }
+
+  return {
+    isMismatch: false,
+    mismatchType: 'COMPATIBLE',
+    mismatchScore: 0.0,
+    reason: '',
+  };
+}
 
 function sigmoid(z: number): number {
   if (z > 30) return 1;
@@ -201,6 +292,15 @@ function extractSpamStructuralTokens(text: string): string[] {
     tokens.push('__STRUCT_EXPLICIT_SPAM_WORD__');
   }
 
+  if (!ADMIN_MEETING_RE.test(raw)) {
+    if (SPORTS_PHYSICAL_RE.test(raw)) {
+      tokens.push('__STRUCT_SPORTS_INDOOR__');
+    }
+    if (RECREATION_PRIVATE_RE.test(raw)) {
+      tokens.push('__STRUCT_RECREATION_PRIVATE__');
+    }
+  }
+
   return tokens;
 }
 
@@ -263,11 +363,12 @@ export function evaluateGuildSpaceMl(params: MlEvaluationParams): GuildSpaceMlBu
 
   const cleanPurpose = purpose.trim();
   const resolvedRoomType = inferRoomType(roomName, roomType);
+  const compat = evaluateRoomCompatibility(cleanPurpose, resolvedRoomType, roomName);
 
   // ===========================================================================
-  // 1. NAIVE BAYES TERLATIH (Dataset 1.600 sampel):
-  //    Head A: Char 3-Gram + Morphological Anti-Spam / Gibberish Detector
-  //    Head B: Multinomial Word-Token Category Classifier
+  // 1. NAIVE BAYES TERLATIH (Dataset 2.400 sampel):
+  //    Head A: Anti-Spam / Gibberish / Aktivitas Tidak Layak
+  //    Head B: Klasifikasi Kategori Kegiatan
   // ===========================================================================
   const spamModel = trainedWeights.naiveBayesSpam as NbModelWeights;
   const spamTokens = [
@@ -301,21 +402,24 @@ export function evaluateGuildSpaceMl(params: MlEvaluationParams): GuildSpaceMlBu
     categoryConfidence = Number(Math.max(0.85, spamProbability).toFixed(2));
   }
 
+  const filterMessage = compat.isMismatch
+    ? compat.reason
+    : isSpam
+    ? `Terdeteksi teks acak/tidak valid untuk reservasi ruangan (Skor Anomali: ${Math.round(
+        spamProbability * 100
+      )}%)`
+    : 'Lolos filter Naive Bayes & pemeriksaan kesesuaian ruangan';
+
   const naiveBayes: NaiveBayesResult = {
     predictedCategory,
     confidence: categoryConfidence,
     isSpam,
     spamProbability,
-    filterMessage: isSpam
-      ? `Terdeteksi teks acak/gibberish atau tujuan tidak valid (Probabilitas Spam: ${Math.round(
-          spamProbability * 100
-        )}%)`
-      : 'Lolos filter Naive Bayes (tujuan kegiatan valid & terstruktur)',
+    filterMessage,
   };
 
   // ===========================================================================
-  // 2. LOGISTIC REGRESSION TERLATIH (Batch Gradient Descent + L2):
-  //    Memprediksi probabilitas risiko No-Show termasuk penalti tinggi untuk input spam
+  // 2. LOGISTIC REGRESSION TERLATIH (6 Fitur termasuk roomMismatchScore):
   // ===========================================================================
   const safeCap = capacity > 0 ? capacity : 1;
   const fillRatio = participantCount / safeCap;
@@ -331,6 +435,7 @@ export function evaluateGuildSpaceMl(params: MlEvaluationParams): GuildSpaceMlBu
     isLongDuration,
     spamProbability,
     severeMismatch,
+    compat.mismatchScore,
   ];
   const z = lrModel.bias + dot(lrModel.weights, lrFeatures);
   const probScore = Number(sigmoid(z).toFixed(3));
@@ -344,12 +449,11 @@ export function evaluateGuildSpaceMl(params: MlEvaluationParams): GuildSpaceMlBu
     riskLevel: noShowPercent < 20 ? 'LOW' : noShowPercent < 50 ? 'MEDIUM' : 'HIGH',
     formulaBreakdown: `Sigmoid(z = ${z.toFixed(2)}) • Histori: ${pastNoShowCount} no-show, Spam: ${Math.round(
       spamProbability * 100
-    )}%, Peran: ${userRole}`,
+    )}%, Mismatch Ruang: ${Math.round(compat.mismatchScore * 100)}%`,
   };
 
   // ===========================================================================
-  // 3. LINEAR SVM ONE-VS-REST TERLATIH (Subgradient Hinge Loss + Guardrail):
-  //    Mengklasifikasikan AUTO_APPROVE / MANUAL_REVIEW / AUTO_REJECT
+  // 3. LINEAR SVM ONE-VS-REST TERLATIH (10 Fitur termasuk roomMismatchScore):
   // ===========================================================================
   const optimalBand = fillRatio >= 0.35 && fillRatio <= 1.0 ? 1.0 : 0.0;
   const borderBand =
@@ -369,6 +473,7 @@ export function evaluateGuildSpaceMl(params: MlEvaluationParams): GuildSpaceMlBu
     hasConflictFlag,
     durationHours > 6.0 ? 1.0 : 0.0,
     pastNoShowNorm,
+    compat.mismatchScore,
   ];
 
   const svmClasses = trainedWeights.svmOneVsRest.classes as Record<
@@ -389,14 +494,16 @@ export function evaluateGuildSpaceMl(params: MlEvaluationParams): GuildSpaceMlBu
   const reasons: string[] = [];
   const hasConflictRisk = hasScheduleConflict || durationHours > 8;
 
-  // Hard domain guardrails aligned with trained SVM hyperplane
   if (hasScheduleConflict) {
     recommendation = 'AUTO_REJECT';
     reasons.push('Terdeteksi risiko bentrok slot jadwal dengan reservasi lain atau kuliah SIAKAD');
+  } else if (compat.isMismatch) {
+    recommendation = 'AUTO_REJECT';
+    reasons.push(compat.reason);
   } else if (isSpam) {
     recommendation = 'AUTO_REJECT';
     reasons.push(
-      'Deskripsi tujuan terdeteksi acak/gibberish/spam oleh Naive Bayes (wajib isi agenda kegiatan yang jelas)'
+      'Deskripsi tujuan terdeteksi acak/gibberish/spam (wajib isi agenda kegiatan kampus yang jelas)'
     );
   } else if (fillRatio > 1.2) {
     recommendation = 'AUTO_REJECT';
@@ -407,7 +514,7 @@ export function evaluateGuildSpaceMl(params: MlEvaluationParams): GuildSpaceMlBu
       `Rasio keterisian terlalu rendah (${Math.round(fillRatio * 100)}% < 10%), disarankan memilih ruang lebih kecil`
     );
   } else if (recommendation === 'AUTO_APPROVE' && !isHighRisk && !hasConflictRisk && pastNoShowCount === 0) {
-    reasons.push(`Rasio keterisian optimal (${Math.round(fillRatio * 100)}%)`);
+    reasons.push(`Rasio keterisian optimal (${Math.round(fillRatio * 100)}%) & sesuai fungsi ${resolvedRoomType}`);
     reasons.push('Tujuan kegiatan valid & risiko no-show rendah');
   } else {
     if (recommendation === 'AUTO_APPROVE' && (isHighRisk || hasConflictRisk || pastNoShowCount > 0)) {
@@ -425,13 +532,14 @@ export function evaluateGuildSpaceMl(params: MlEvaluationParams): GuildSpaceMlBu
   const svm: SvmResult = {
     recommendation,
     hasConflictRisk,
+    isRoomMismatch: compat.isMismatch,
+    roomMismatchReason: compat.isMismatch ? compat.reason : undefined,
     marginConfidence,
     reasons,
   };
 
   // ===========================================================================
   // 4. MULTIPLE LINEAR REGRESSION TERLATIH (Ridge OLS Normal Equation):
-  //    Estimasi konsumsi listrik (kWh) & proyeksi okupansi mingguan
   // ===========================================================================
   const hasAcCentral = roomFacilities.some((f) => /AC Central/i.test(f));
   const hasLabEquipment =
@@ -443,8 +551,7 @@ export function evaluateGuildSpaceMl(params: MlEvaluationParams): GuildSpaceMlBu
   const occBeta = trainedWeights.linearRegression.occupancyBeta;
 
   const coolingRate = hasAcCentral ? energyBeta[1] * 0.55 + energyBeta[2] : energyBeta[1] * 0.55;
-  const lightingRate =
-    (capacity > 100 ? energyBeta[3] : 0) + energyBeta[1] * 0.25;
+  const lightingRate = (capacity > 100 ? energyBeta[3] : 0) + energyBeta[1] * 0.25;
   const deviceRate =
     energyBeta[1] * 0.2 +
     (hasLabEquipment ? energyBeta[4] : 0) +
@@ -507,6 +614,7 @@ export async function evaluateGuildSpaceMlAsync(
 
   const payload = {
     room_id: params.roomId || '',
+    room_name: params.roomName || '',
     room_type: resolvedRoomType,
     capacity: params.capacity,
     participant_count: params.participantCount,
@@ -554,11 +662,11 @@ export async function evaluateGuildSpaceMlAsync(
     );
 
     const remoteRec = (svmRemote.recommendation as MlApprovalRecommendation) || localBaseline.svm.recommendation;
-    const effectiveRec: MlApprovalRecommendation = params.hasScheduleConflict
-      ? 'AUTO_REJECT'
-      : localBaseline.naiveBayes.isSpam
-      ? 'AUTO_REJECT'
-      : remoteRec;
+    const isMismatch = localBaseline.svm.isRoomMismatch;
+    const effectiveRec: MlApprovalRecommendation =
+      params.hasScheduleConflict || isMismatch || localBaseline.naiveBayes.isSpam
+        ? 'AUTO_REJECT'
+        : remoteRec;
     const remoteReasons = Array.isArray(svmRemote.decision_reasons)
       ? (svmRemote.decision_reasons as string[])
       : localBaseline.svm.reasons;
@@ -571,16 +679,22 @@ export async function evaluateGuildSpaceMlAsync(
         confidence: Number(nb.confidence ?? localBaseline.naiveBayes.confidence),
         isSpam: effectiveSpam,
         spamProbability: localBaseline.naiveBayes.spamProbability,
-        filterMessage: effectiveSpam
-          ? 'Terdeteksi teks acak/gibberish atau deskripsi belum memenuhi standar kegiatan'
-          : 'Lolos filter Naive Bayes (Edge Inference)',
+        filterMessage: isMismatch
+          ? localBaseline.svm.roomMismatchReason || localBaseline.naiveBayes.filterMessage
+          : effectiveSpam
+          ? 'Terdeteksi teks acak/tidak layak untuk reservasi ruangan kampus'
+          : 'Lolos filter Naive Bayes & kesesuaian ruang (Edge Inference)',
       },
       svm: {
         recommendation: effectiveRec,
         hasConflictRisk: Boolean(params.hasScheduleConflict || params.durationHours > 8),
+        isRoomMismatch: isMismatch,
+        roomMismatchReason: localBaseline.svm.roomMismatchReason,
         marginConfidence: Number(svmRemote.margin_confidence ?? localBaseline.svm.marginConfidence),
         reasons: params.hasScheduleConflict
           ? ['Terdeteksi risiko bentrok slot jadwal dengan reservasi lain yang telah disetujui', ...remoteReasons]
+          : isMismatch
+          ? localBaseline.svm.reasons
           : remoteReasons,
       },
       logisticRegression: {

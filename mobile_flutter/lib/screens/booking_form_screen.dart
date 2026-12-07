@@ -5,6 +5,7 @@ import '../utils/date_formatter.dart';
 import '../models/room_model.dart';
 import '../services/supabase_service.dart';
 import '../services/ai_booking_service.dart';
+import '../services/ml_service.dart';
 import '../controllers/booking_ml_controller.dart';
 import '../widgets/ml_smart_approval_badge.dart';
 import '../widgets/ml_energy_occupancy_card.dart';
@@ -252,7 +253,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
     final participantCount = _selectedParticipantCount ??
         (currentRoom.capacity > 30 ? 30 : currentRoom.capacity);
 
-    final roomType = currentRoom.name.toLowerCase().contains('lab') ? 'LAB' : 'KELAS';
+    final roomType = MlInferenceService.inferRoomTypeFromName(currentRoom.name);
 
     _mlController.onFormParametersChanged(
       roomId: currentRoom.id,
@@ -263,6 +264,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
       pastNoShowCount: 0,
       purpose: _purposeController.text,
       roomType: roomType,
+      roomName: currentRoom.name,
       notes: _notesController.text,
     );
   }
@@ -423,6 +425,49 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
         ),
       );
       return;
+    }
+
+    final checkRoom = _rooms.where((r) => r.id == _selectedRoomId).firstOrNull ??
+        widget.preselectedRoom;
+    if (checkRoom != null) {
+      final checkCap = checkRoom.capacity;
+      final checkCount = _selectedParticipantCount ??
+          (checkCap < 30 ? checkCap : 30);
+      final durHours =
+          endDateTime.difference(startDateTime).inMinutes / 60.0;
+      final compat = MlInferenceService.evaluateRoomCompatibility(
+        purpose: _purposeController.text.trim(),
+        roomType: MlInferenceService.inferRoomTypeFromName(checkRoom.name),
+        roomName: checkRoom.name,
+      );
+      final mlGuard = MlInferenceService.calculateLocalFallback({
+        'room_id': checkRoom.id,
+        'room_name': checkRoom.name,
+        'room_type': MlInferenceService.inferRoomTypeFromName(checkRoom.name),
+        'capacity': checkCap,
+        'participant_count': checkCount,
+        'duration_hours': durHours > 0 ? durHours : 1.0,
+        'user_role': SupabaseService.currentUser.role,
+        'past_no_show_count': 0,
+        'purpose': _purposeController.text.trim(),
+      });
+
+      if (compat.isMismatch ||
+          mlGuard.naiveBayes.isSpam ||
+          mlGuard.svm.recommendation == 'AUTO_REJECT') {
+        final msg = compat.isMismatch
+            ? compat.reason
+            : (mlGuard.svm.decisionReasons.isNotEmpty
+                ? mlGuard.svm.decisionReasons.first
+                : 'Tujuan pengajuan tidak valid atau tidak sesuai ruangan.');
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Ditolak Validasi ML: $msg'),
+            backgroundColor: AppColors.statusRejected,
+          ),
+        );
+        return;
+      }
     }
 
     setState(() => _isSubmitting = true);

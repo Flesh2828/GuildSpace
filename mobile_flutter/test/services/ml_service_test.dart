@@ -191,6 +191,47 @@ void main() {
         expect(res.logisticRegression.isHighRisk, isTrue);
       }
     });
+
+    test('rejects "main futsal" and room mismatches while allowing "Rapat UKM Futsal"', () {
+      final futsal = MlInferenceService.calculateLocalFallback({
+        'duration_hours': 2.0,
+        'capacity': 60,
+        'participant_count': 25,
+        'room_type': 'KELAS',
+        'room_name': 'Smart Classroom 101',
+        'user_role': 'MAHASISWA',
+        'past_no_show_count': 0,
+        'purpose': 'main futsal',
+      });
+      expect(futsal.svm.recommendation, equals('AUTO_REJECT'));
+      expect(futsal.logisticRegression.isHighRisk, isTrue);
+
+      final bandInLab = MlInferenceService.calculateLocalFallback({
+        'duration_hours': 2.0,
+        'capacity': 45,
+        'participant_count': 20,
+        'room_type': 'LAB',
+        'room_name': 'Laboratorium Riset AI',
+        'user_role': 'MAHASISWA',
+        'past_no_show_count': 0,
+        'purpose': 'Latihan Band & Musik',
+      });
+      expect(bandInLab.svm.recommendation, equals('AUTO_REJECT'));
+
+      final rapatFutsal = MlInferenceService.calculateLocalFallback({
+        'duration_hours': 2.0,
+        'capacity': 30,
+        'participant_count': 18,
+        'room_type': 'RAPAT',
+        'room_name': 'Ruang Rapat Senat',
+        'user_role': 'MAHASISWA',
+        'past_no_show_count': 0,
+        'purpose': 'Rapat UKM Futsal',
+      });
+      expect(rapatFutsal.naiveBayes.isSpam, isFalse);
+      expect(rapatFutsal.naiveBayes.predictedCategory, equals('ORMAWA'));
+      expect(rapatFutsal.svm.recommendation, equals('AUTO_APPROVE'));
+    });
   });
 
   group('MlInferenceService - SVM Recommendation Boundary Tests', () {

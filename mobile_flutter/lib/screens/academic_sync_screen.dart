@@ -57,31 +57,44 @@ class _AcademicSyncScreenState extends State<AcademicSyncScreen> {
             'Tambah Blokir Jadwal Sarpras',
             style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w800, fontSize: 15),
           ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              DropdownButtonFormField<String>(
-                initialValue: selectedRoomId,
-                decoration: const InputDecoration(labelText: 'Ruangan'),
-                items: rooms
-                    .map((r) => DropdownMenuItem(
-                          value: r.id,
-                          child: Text(r.name, overflow: TextOverflow.ellipsis),
-                        ))
-                    .toList(),
-                onChanged: (v) => setDialogState(() => selectedRoomId = v ?? selectedRoomId),
+          content: SingleChildScrollView(
+            child: SizedBox(
+              width: double.maxFinite,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  DropdownButtonFormField<String>(
+                    isExpanded: true,
+                    initialValue: rooms.any((r) => r.id == selectedRoomId)
+                        ? selectedRoomId
+                        : null,
+                    decoration: const InputDecoration(labelText: 'Ruangan'),
+                    items: rooms
+                        .map((r) => DropdownMenuItem(
+                              value: r.id,
+                              child: Text(
+                                r.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ))
+                        .toList(),
+                    onChanged: (v) =>
+                        setDialogState(() => selectedRoomId = v ?? selectedRoomId),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: codeCtrl,
+                    decoration: const InputDecoration(labelText: 'Kode MK / Kegiatan'),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: reasonCtrl,
+                    decoration: const InputDecoration(labelText: 'Keterangan Blokir *'),
+                  ),
+                ],
               ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: codeCtrl,
-                decoration: const InputDecoration(labelText: 'Kode MK / Kegiatan'),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: reasonCtrl,
-                decoration: const InputDecoration(labelText: 'Keterangan Blokir *'),
-              ),
-            ],
+            ),
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Batal')),

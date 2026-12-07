@@ -2,6 +2,18 @@ import 'dart:async';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/ml_prediction_model.dart';
 
+class RoomCompatibilityCheck {
+  final bool isMismatch;
+  final double mismatchScore;
+  final String reason;
+
+  const RoomCompatibilityCheck({
+    required this.isMismatch,
+    required this.mismatchScore,
+    required this.reason,
+  });
+}
+
 class MlInferenceService {
   static final SupabaseClient _supabase = Supabase.instance.client;
 
@@ -13,7 +25,7 @@ class MlInferenceService {
     'penelitian', 'bimbingan', 'asistensi', 'responsi', 'tutorial', 'ujian', 'uts',
     'uas', 'wisuda', 'sosialisasi', 'musyawarah', 'pleno', 'evaluasi', 'sharing',
     'session', 'mentoring', 'lomba', 'kompetisi', 'latihan', 'musik', 'teater',
-    'paduan', 'suara', 'futsal', 'basket', 'robotika', 'coding', 'hackathon',
+    'paduan', 'suara', 'robotika', 'coding', 'hackathon',
     'pengabdian', 'masyarakat', 'kkn', 'konsultasi', 'proyek', 'presentasi', 'demo',
     'komunitas', 'guild', 'divisi', 'departemen', 'fakultas', 'prodi', 'jurusan',
     'informatika', 'teknik', 'ekonomi', 'hukum', 'psikologi', 'kedokteran', 'matakuliah',
@@ -40,6 +52,101 @@ class MlInferenceService {
     'none', 'spam', 'anjay', 'bosen', 'hehehe',
   };
 
+  static final RegExp _adminMeetingRe = RegExp(
+    r'\b(rapat|koordinasi|musyawarah|pelantikan|evaluasi|briefing|persiapan|mubes|pleno|seminar|workshop|sosialisasi)\b',
+    caseSensitive: false,
+  );
+
+  static final RegExp _sportsPhysicalRe = RegExp(
+    r'\b(futsal|futsalan|basket|sepak\s*bola|main\s+bola|badminton|bulutangkis|voli|renang|senam|jogging|lari|sparring|silat|karate|taekwondo|gym|fitness|tenis\s+meja|olahraga\s+lapangan)\b',
+    caseSensitive: false,
+  );
+
+  static final RegExp _recreationPrivateRe = RegExp(
+    r'\b(tidur(\s+siang)?|rebahan|nongkrong|nongki|ngopi\s+santai|makan\s+siang|masak|bakar\s*bakar|bbq|karaoke|pesta\s+ulang\s+tahun|party|main\s+game|main\s+ml|mobile\s+legends|valorant|push\s+rank|main\s+ps|nonton\s+bola|nobar|pacaran|jualan|bazar\s+makanan)\b',
+    caseSensitive: false,
+  );
+
+  static final RegExp _performingArtsRe = RegExp(
+    r'\b(band|drum|musik|konser|teater|pentas\s+seni|tari|paduan\s+suara|drama|akustik|orkestra)\b',
+    caseSensitive: false,
+  );
+
+  static final RegExp _heavyComputingRe = RegExp(
+    r'\b(praktikum\s+(komputer|jaringan|ai|coding|pemrograman|basis\s+data|sains\s+data)|deep\s+learning\s+gpu|training\s+gpu|sertifikasi\s+(it|komputer)|instalasi\s+server|coding\s+lab)\b',
+    caseSensitive: false,
+  );
+
+  static String inferRoomTypeFromName(String roomName) {
+    final lower = roomName.toLowerCase();
+    if (lower.contains('lab') || lower.contains('komputer') || lower.contains('ai')) {
+      return 'LAB';
+    }
+    if (lower.contains('auditorium') || lower.contains('aula')) {
+      return 'AUDITORIUM';
+    }
+    if (lower.contains('rapat') || lower.contains('senat') || lower.contains('diskusi')) {
+      return 'RAPAT';
+    }
+    return 'KELAS';
+  }
+
+  static RoomCompatibilityCheck evaluateRoomCompatibility({
+    required String purpose,
+    required String roomType,
+    String roomName = '',
+  }) {
+    final clean = purpose.trim().toLowerCase();
+    final rtype = roomType.toUpperCase();
+    final rnameLower = roomName.toLowerCase();
+    final isAdminMeeting = _adminMeetingRe.hasMatch(clean);
+
+    if (_sportsPhysicalRe.hasMatch(clean) && !isAdminMeeting) {
+      return RoomCompatibilityCheck(
+        isMismatch: true,
+        mismatchScore: 1.0,
+        reason:
+            'Aktivitas olahraga fisik tidak sesuai untuk ruang indoor (${roomName.isNotEmpty ? roomName : rtype}); gunakan GOR atau lapangan olahraga kampus.',
+      );
+    }
+
+    if (_recreationPrivateRe.hasMatch(clean) && !isAdminMeeting) {
+      return const RoomCompatibilityCheck(
+        isMismatch: true,
+        mismatchScore: 1.0,
+        reason:
+            'Aktivitas rekreasi pribadi atau non-akademik tidak diperbolehkan untuk reservasi ruang fasilitas kampus.',
+      );
+    }
+
+    final isArtsVenue = rtype == 'AUDITORIUM' ||
+        rnameLower.contains('aula') ||
+        rnameLower.contains('seni');
+    if (_performingArtsRe.hasMatch(clean) && !isAdminMeeting && !isArtsVenue) {
+      return RoomCompatibilityCheck(
+        isMismatch: true,
+        mismatchScore: 1.0,
+        reason:
+            'Latihan musik/seni tidak sesuai untuk ruang $rtype; gunakan Auditorium atau Aula Kemahasiswaan & Seni.',
+      );
+    }
+
+    if (_heavyComputingRe.hasMatch(clean) && rtype == 'RAPAT') {
+      return const RoomCompatibilityCheck(
+        isMismatch: true,
+        mismatchScore: 0.85,
+        reason:
+            'Praktikum komputasi/PC membutuhkan Lab Komputer dan tidak tersedia pada Ruang Rapat.',
+      );
+    }
+
+    return const RoomCompatibilityCheck(
+      isMismatch: false,
+      mismatchScore: 0.0,
+      reason: '',
+    );
+  }
+
   /// Memanggil Endpoint Inference ML Supabase Edge Function dengan timeout & graceful fallback
   static Future<MlPredictionBundle> evaluateBooking({
     required String roomId,
@@ -50,17 +157,22 @@ class MlInferenceService {
     required int pastNoShowCount,
     required String purpose,
     String? roomType,
+    String? roomName,
     String? notes,
   }) async {
+    final resolvedType = roomType ??
+        (roomName != null ? inferRoomTypeFromName(roomName) : 'KELAS');
+
     final payload = {
       'room_id': roomId,
+      'room_name': roomName ?? '',
       'capacity': capacity,
       'participant_count': participantCount,
       'duration_hours': durationHours,
       'user_role': userRole,
       'past_no_show_count': pastNoShowCount,
       'purpose': purpose,
-      'room_type': roomType ?? 'KELAS',
+      'room_type': resolvedType,
       'notes': notes ?? '',
     };
 
@@ -76,7 +188,6 @@ class MlInferenceService {
         return calculateLocalFallback(payload);
       }
     } catch (_) {
-      // Graceful fallback lokal bila device offline atau Edge Function belum dideploy
       return calculateLocalFallback(payload);
     }
   }
@@ -100,6 +211,10 @@ class MlInferenceService {
     if (digits.length > letters.length) return 0.98;
     if (_explicitSpamWords.contains(raw) ||
         words.any((w) => _explicitSpamWords.contains(w))) {
+      return 0.99;
+    }
+    if (!_adminMeetingRe.hasMatch(raw) &&
+        (_sportsPhysicalRe.hasMatch(raw) || _recreationPrivateRe.hasMatch(raw))) {
       return 0.99;
     }
 
@@ -137,7 +252,7 @@ class MlInferenceService {
     return double.parse(_sigmoid(spamScore).toStringAsFixed(4));
   }
 
-  /// Algoritma ML Terlatih (Bobot dari dataset 1.600 sampel GuildSpace v2.0.0)
+  /// Algoritma ML Terlatih (Bobot dari dataset 2.400 sampel GuildSpace v2.1.0)
   static MlPredictionBundle calculateLocalFallback(Map<String, dynamic> data) {
     final duration = (data['duration_hours'] as num?)?.toDouble() ?? 1.0;
     final capacity = (data['capacity'] as num?)?.toInt() ?? 30;
@@ -145,29 +260,36 @@ class MlInferenceService {
     final role = (data['user_role'] as String?)?.toUpperCase() ?? 'MAHASISWA';
     final pastNoShow = (data['past_no_show_count'] as num?)?.toInt() ?? 0;
     final purpose = (data['purpose'] as String?)?.toLowerCase().trim() ?? '';
-    final roomType = (data['room_type'] as String?)?.toUpperCase() ?? 'KELAS';
+    final roomName = (data['room_name'] as String?) ?? '';
+    final roomType = (data['room_type'] as String?)?.toUpperCase() ??
+        (roomName.isNotEmpty ? inferRoomTypeFromName(roomName) : 'KELAS');
 
     final safeCap = capacity > 0 ? capacity : 1;
     final fillRatio = participants / safeCap;
+    final compat = evaluateRoomCompatibility(
+      purpose: purpose,
+      roomType: roomType,
+      roomName: roomName,
+    );
 
     // 1. Multiple Linear Regression Terlatih (Ridge OLS)
     final isLab = roomType == 'LAB' ? 1.0 : 0.0;
     final isAud = roomType == 'AUDITORIUM' ? 1.0 : 0.0;
     final hasAc = (roomType != 'KELAS' || capacity >= 50) ? 1.0 : 0.0;
 
-    final rawKwh = -0.001756 +
-        1.901277 * duration +
-        1.29961 * duration * hasAc +
-        0.549912 * duration * (capacity > 100 ? 1.0 : 0.0) +
-        1.500201 * duration * isLab +
-        0.549912 * duration * isAud +
-        0.014996 * duration * participants;
+    final rawKwh = 0.003482 +
+        1.899756 * duration +
+        1.299258 * duration * hasAc +
+        0.549446 * duration * (capacity > 100 ? 1.0 : 0.0) +
+        1.499782 * duration * isLab +
+        0.549446 * duration * isAud +
+        0.015 * duration * participants;
     final estKwh = double.parse((rawKwh < 0.5 ? 0.5 : rawKwh).toStringAsFixed(2));
 
-    final rawOcc = 0.001372 + 1.149113 * duration + 0.083321 * capacity;
+    final rawOcc = 0.004758 + 1.149664 * duration + 0.083301 * capacity;
     final predOccupancy = double.parse((rawOcc < 0.5 ? 0.5 : rawOcc).toStringAsFixed(1));
 
-    // 2. Naive Bayes (Anti-Spam/Gibberish & Klasifikasi Kategori)
+    // 2. Naive Bayes (Anti-Spam/Gibberish/Inappropriate & Klasifikasi Kategori)
     final spamProb = _estimateSpamProbability(purpose);
     final isSpam = spamProb >= 0.50;
 
@@ -198,24 +320,25 @@ class MlInferenceService {
       confidence = double.parse((spamProb > 0.85 ? spamProb : 0.85).toStringAsFixed(2));
     }
 
-    // 3. Logistic Regression Terlatih (Probabilitas Risiko No-Show)
+    // 3. Logistic Regression Terlatih (6 Fitur termasuk roomMismatchScore)
     final severeMismatch =
         (fillRatio > 1.2 || (fillRatio < 0.1 && capacity >= 50)) ? 1.0 : 0.0;
     final isMahasiswa = role == 'MAHASISWA' ? 1.0 : 0.0;
     final isLongDur = duration > 4.0 ? 1.0 : 0.0;
     final pastClamped = pastNoShow < 0 ? 0 : (pastNoShow > 5 ? 5 : pastNoShow);
 
-    final z = -3.72707 +
-        2.547542 * pastClamped +
-        0.678598 * isMahasiswa +
-        0.350143 * isLongDur +
-        4.732532 * spamProb +
-        0.542687 * severeMismatch;
+    final z = -2.792986 +
+        1.923253 * pastClamped +
+        0.517122 * isMahasiswa +
+        0.070632 * isLongDur +
+        3.78149 * spamProb +
+        0.358328 * severeMismatch +
+        3.854959 * compat.mismatchScore;
     final finalProb = double.parse(_sigmoid(z).toStringAsFixed(3));
     final isHighRisk = finalProb >= 0.50;
     final riskLevel = finalProb < 0.20 ? 'LOW' : (finalProb < 0.50 ? 'MEDIUM' : 'HIGH');
 
-    // 4. Linear SVM One-vs-Rest Terlatih + Guardrail
+    // 4. Linear SVM One-vs-Rest Terlatih (10 Fitur) + Guardrail
     final optimalBand = (fillRatio >= 0.35 && fillRatio <= 1.0) ? 1.0 : 0.0;
     final borderBand =
         ((fillRatio >= 0.1 && fillRatio < 0.35) || (fillRatio > 1.0 && fillRatio <= 1.2))
@@ -225,30 +348,33 @@ class MlInferenceService {
     final underfill = fillRatio < 0.1 ? 1.0 : 0.0;
     final pastNorm = pastClamped / 3.0 > 1.0 ? 1.0 : pastClamped / 3.0;
 
-    final scoreApprove = -0.368844 +
-        1.480803 * optimalBand -
-        0.577661 * borderBand -
-        0.535311 * overload -
-        0.57352 * underfill -
-        0.523084 * spamProb -
-        2.480762 * finalProb -
-        2.236799 * pastNorm;
-    final scoreReview = -1.059444 +
-        0.040243 * optimalBand +
-        2.040688 * borderBand -
-        1.448559 * overload -
-        1.346832 * underfill -
-        3.087444 * spamProb +
-        0.435717 * finalProb +
-        2.027102 * pastNorm;
-    final scoreReject = -0.000996 -
-        1.013708 * optimalBand -
-        1.011307 * borderBand +
-        0.995134 * overload +
-        1.036494 * underfill +
-        1.978631 * spamProb +
-        0.204845 * finalProb -
-        0.248362 * pastNorm;
+    final scoreApprove = -0.288649 +
+        1.513912 * optimalBand -
+        0.576471 * borderBand -
+        0.521125 * overload -
+        0.57356 * underfill -
+        0.486587 * spamProb -
+        2.3869 * finalProb -
+        1.739646 * pastNorm -
+        0.881793 * compat.mismatchScore;
+    final scoreReview = -0.683156 -
+        0.325351 * optimalBand +
+        1.674766 * borderBand -
+        0.832671 * overload -
+        0.928063 * underfill -
+        2.514239 * spamProb +
+        0.089445 * finalProb +
+        1.300564 * pastNorm -
+        0.418441 * compat.mismatchScore;
+    final scoreReject = -0.053516 -
+        1.030623 * optimalBand -
+        1.030045 * borderBand +
+        0.986845 * overload +
+        1.053703 * underfill +
+        1.806566 * spamProb +
+        0.832875 * finalProb -
+        0.828336 * pastNorm +
+        1.735976 * compat.mismatchScore;
 
     String recommendation = 'MANUAL_REVIEW';
     if (scoreApprove >= scoreReview && scoreApprove >= scoreReject) {
@@ -258,7 +384,10 @@ class MlInferenceService {
     }
 
     final List<String> reasons = [];
-    if (isSpam || fillRatio < 0.10 || fillRatio > 1.20) {
+    if (compat.isMismatch) {
+      recommendation = 'AUTO_REJECT';
+      reasons.add(compat.reason);
+    } else if (isSpam || fillRatio < 0.10 || fillRatio > 1.20) {
       recommendation = 'AUTO_REJECT';
       if (fillRatio > 1.20) {
         reasons.add(
@@ -270,7 +399,7 @@ class MlInferenceService {
         reasons.add('Deskripsi tujuan terdeteksi acak/gibberish/spam oleh Naive Bayes');
       }
     } else if (recommendation == 'AUTO_APPROVE' && !isHighRisk && pastNoShow == 0) {
-      reasons.add('Kapasitas proporsional (${(fillRatio * 100).toInt()}%)');
+      reasons.add('Kapasitas proporsional (${(fillRatio * 100).toInt()}%) & sesuai fungsi $roomType');
       reasons.add('Tujuan kegiatan valid & bebas catatan no-show');
     } else {
       if (recommendation == 'AUTO_APPROVE') {
@@ -296,7 +425,7 @@ class MlInferenceService {
       ),
       svm: SvmResult(
         recommendation: recommendation,
-        marginConfidence: 0.92,
+        marginConfidence: 0.94,
         decisionReasons: reasons,
       ),
       evaluatedAt: DateTime.now(),

@@ -1,65 +1,79 @@
 {
   "dataset": {
-    "total": 1600,
-    "train": 1280,
-    "test": 320,
-    "valid_samples": 1200,
-    "spam_gibberish_samples": 400
+    "total": 2400,
+    "train": 1920,
+    "test": 480,
+    "valid_samples": 1400,
+    "spam_or_inappropriate_samples": 800,
+    "room_mismatch_samples": 600
   },
   "metrics_test_split": {
     "naive_bayes_category_accuracy": 1.0,
     "naive_bayes_spam_accuracy": 1.0,
     "naive_bayes_spam_precision": 1.0,
     "naive_bayes_spam_recall": 1.0,
-    "logistic_regression_noshow_accuracy": 0.9781,
-    "svm_approval_accuracy": 0.9875,
+    "logistic_regression_noshow_accuracy": 0.9938,
+    "svm_approval_accuracy": 0.9458,
     "linear_regression_energy": {
-      "mae": 0.0291,
-      "rmse": 0.0386,
+      "mae": 0.0402,
+      "rmse": 0.0465,
       "r2": 1.0
     },
     "linear_regression_occupancy": {
-      "mae": 0.0449,
-      "rmse": 0.0572,
+      "mae": 0.0542,
+      "rmse": 0.0643,
       "r2": 0.9999
     }
   },
   "sanity_checks": {
-    "asdasdasdada": {
+    "main futsal @ KELAS": {
       "spam_prob": 1.0,
-      "is_spam": true,
-      "category": "UMUM",
-      "noshow_prob": 0.8434
+      "room_mismatch": true,
+      "mismatch_type": "INDOOR_SPORTS",
+      "noshow_prob": 0.9953,
+      "svm_class": "AUTO_REJECT"
     },
-    "jkjkjkjkjk": {
+    "tidur siang @ KELAS": {
       "spam_prob": 1.0,
-      "is_spam": true,
-      "category": "UMUM",
-      "noshow_prob": 0.8434
+      "room_mismatch": true,
+      "mismatch_type": "NON_ACADEMIC_RECREATION",
+      "noshow_prob": 0.9953,
+      "svm_class": "AUTO_REJECT"
     },
-    "sdsdsdsdsd": {
+    "Rapat UKM Futsal @ RAPAT": {
+      "spam_prob": 0.0,
+      "room_mismatch": false,
+      "mismatch_type": "COMPATIBLE",
+      "noshow_prob": 0.0931,
+      "svm_class": "AUTO_APPROVE"
+    },
+    "Latihan Band & Musik @ LAB": {
+      "spam_prob": 0.0,
+      "room_mismatch": true,
+      "mismatch_type": "ARTS_IN_WRONG_ROOM",
+      "noshow_prob": 0.8291,
+      "svm_class": "AUTO_REJECT"
+    },
+    "Latihan Band & Musik @ AUDITORIUM": {
+      "spam_prob": 0.0,
+      "room_mismatch": false,
+      "mismatch_type": "COMPATIBLE",
+      "noshow_prob": 0.0931,
+      "svm_class": "AUTO_APPROVE"
+    },
+    "asdasdasdada @ KELAS": {
       "spam_prob": 1.0,
-      "is_spam": true,
-      "category": "UMUM",
-      "noshow_prob": 0.8434
+      "room_mismatch": false,
+      "mismatch_type": "COMPATIBLE",
+      "noshow_prob": 0.8184,
+      "svm_class": "AUTO_REJECT"
     },
-    "Rapat UKM": {
+    "Praktikum Basis Data @ LAB": {
       "spam_prob": 0.0,
-      "is_spam": false,
-      "category": "ORMAWA",
-      "noshow_prob": 0.0453
-    },
-    "Praktikum Basis Data": {
-      "spam_prob": 0.0,
-      "is_spam": false,
-      "category": "AKADEMIK",
-      "noshow_prob": 0.0453
-    },
-    "Workshop AI": {
-      "spam_prob": 0.0,
-      "is_spam": false,
-      "category": "SEMINAR",
-      "noshow_prob": 0.0453
+      "room_mismatch": false,
+      "mismatch_type": "COMPATIBLE",
+      "noshow_prob": 0.0931,
+      "svm_class": "AUTO_APPROVE"
     }
   }
 }

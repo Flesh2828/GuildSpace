@@ -379,6 +379,20 @@ export const ReservationFormView = () => {
     notes,
   ]);
 
+  const mlBlockingReason = useMemo(() => {
+    if (!purpose.trim()) return null;
+    if (mlBundle.svm.isRoomMismatch) {
+      return (
+        mlBundle.svm.roomMismatchReason ||
+        'Tujuan kegiatan tidak sesuai dengan fungsi ruangan yang dipilih.'
+      );
+    }
+    if (mlBundle.naiveBayes.isSpam) {
+      return mlBundle.naiveBayes.filterMessage;
+    }
+    return null;
+  }, [purpose, mlBundle.svm.isRoomMismatch, mlBundle.svm.roomMismatchReason, mlBundle.naiveBayes.isSpam, mlBundle.naiveBayes.filterMessage]);
+
   const handleFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -398,6 +412,10 @@ export const ReservationFormView = () => {
     }
     if (!validationStatus.isValid) {
       addToast(`Validasi gagal: ${validationStatus.message}`, 'error');
+      return;
+    }
+    if (mlBlockingReason) {
+      addToast(`Pengajuan diblokir ML: ${mlBlockingReason}`, 'error');
       return;
     }
 
@@ -878,11 +896,23 @@ export const ReservationFormView = () => {
               )}
             </div>
 
+            {mlBlockingReason && (
+              <div className="p-3.5 rounded-2xl bg-rose-50/95 border border-rose-300 text-rose-900 text-xs flex items-start gap-2.5">
+                <AlertTriangle className="w-4 h-4 text-rose-600 flex-shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-extrabold">Pengajuan Ditolak Otomatis (Validasi ML)</div>
+                  <p className="text-[11px] text-rose-800 mt-0.5 leading-relaxed">
+                    {mlBlockingReason}
+                  </p>
+                </div>
+              </div>
+            )}
+
             {/* Submit Button */}
             <button
               type="submit"
-              disabled={!validationStatus.isValid || isSubmitting}
-              className="w-full py-3.5 rounded-2xl btn-teal font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2"
+              disabled={!validationStatus.isValid || Boolean(mlBlockingReason) || isSubmitting}
+              className="w-full py-3.5 rounded-2xl btn-teal font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 disabled:opacity-55 disabled:cursor-not-allowed"
             >
               {isSubmitting ? (
                 <span>Mengunggah &amp; Menyimpan Pengajuan...</span>

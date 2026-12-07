@@ -98,6 +98,71 @@ describe('GuildSpace ML Engine (Web Parity with Flutter)', () => {
       expect(validShort.logisticRegression.isHighRisk).toBe(false);
     });
 
+    it('rejects indoor physical sports & recreation ("main futsal", "tidur siang") while allowing "Rapat UKM Futsal"', () => {
+      const futsalPlay = evaluateGuildSpaceMl({
+        roomName: 'Smart Classroom 101',
+        roomType: 'KELAS',
+        purpose: 'main futsal',
+        participantCount: 25,
+        capacity: 40,
+        durationHours: 2,
+        userRole: 'MAHASISWA',
+      });
+      expect(futsalPlay.svm.isRoomMismatch).toBe(true);
+      expect(futsalPlay.svm.recommendation).toBe('AUTO_REJECT');
+      expect(futsalPlay.logisticRegression.isHighRisk).toBe(true);
+
+      const tidur = evaluateGuildSpaceMl({
+        roomName: 'Ruang Rapat Senat & Eksekutif',
+        roomType: 'RAPAT',
+        purpose: 'tidur siang',
+        participantCount: 10,
+        capacity: 30,
+        durationHours: 2,
+        userRole: 'MAHASISWA',
+      });
+      expect(tidur.svm.isRoomMismatch).toBe(true);
+      expect(tidur.svm.recommendation).toBe('AUTO_REJECT');
+
+      const bandInLab = evaluateGuildSpaceMl({
+        roomName: 'Laboratorium Riset AI & Komputer Terpadu',
+        roomType: 'LAB',
+        purpose: 'Latihan Band & Musik Akustik',
+        participantCount: 20,
+        capacity: 45,
+        durationHours: 2,
+        userRole: 'MAHASISWA',
+      });
+      expect(bandInLab.svm.isRoomMismatch).toBe(true);
+      expect(bandInLab.svm.recommendation).toBe('AUTO_REJECT');
+
+      const bandInAula = evaluateGuildSpaceMl({
+        roomName: 'Aula Kemahasiswaan & Seni',
+        roomType: 'AUDITORIUM',
+        purpose: 'Latihan Band & Musik Akustik',
+        participantCount: 60,
+        capacity: 120,
+        durationHours: 2,
+        userRole: 'MAHASISWA',
+      });
+      expect(bandInAula.svm.isRoomMismatch).toBe(false);
+      expect(bandInAula.svm.recommendation).toBe('AUTO_APPROVE');
+
+      const rapatFutsal = evaluateGuildSpaceMl({
+        roomName: 'Ruang Rapat Senat & Eksekutif',
+        roomType: 'RAPAT',
+        purpose: 'Rapat UKM Futsal',
+        participantCount: 18,
+        capacity: 30,
+        durationHours: 2,
+        userRole: 'MAHASISWA',
+      });
+      expect(rapatFutsal.naiveBayes.isSpam).toBe(false);
+      expect(rapatFutsal.naiveBayes.predictedCategory).toBe('ORMAWA');
+      expect(rapatFutsal.svm.isRoomMismatch).toBe(false);
+      expect(rapatFutsal.svm.recommendation).toBe('AUTO_APPROVE');
+    });
+
     it('recommends AUTO_APPROVE for optimal fill ratio with zero no-show & no conflict', () => {
       const result = evaluateGuildSpaceMl({
         purpose: 'Workshop Pengembangan Aplikasi Mobile Flutter',
