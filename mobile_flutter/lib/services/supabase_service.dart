@@ -1746,22 +1746,41 @@ class SupabaseService {
     }
 
     final ts = DateTime.now().millisecondsSinceEpoch;
-    final storagePath = '${sbUser.id}/id_card_$ts.$ext';
+    final uploadTargets = <({String bucket, String path})>[
+      (bucket: 'identity-cards', path: '${sbUser.id}/id_card_$ts.$ext'),
+      (bucket: 'avatars', path: '${sbUser.id}/id_card_$ts.$ext'),
+      (bucket: 'booking-documents', path: '${sbUser.id}_id_card_$ts.$ext'),
+    ];
 
-    await client.storage.from('identity-cards').uploadBinary(
-          storagePath,
-          fileBytes,
-          fileOptions: FileOptions(
-            upsert: true,
-            contentType: contentType,
-            cacheControl: '3600',
-          ),
-        );
+    String? uploadedPublicUrl;
+    String lastUploadError = '';
 
-    final publicUrl =
-        client.storage.from('identity-cards').getPublicUrl(storagePath);
-    if (publicUrl.isEmpty) {
-      throw Exception('Gagal mendapatkan URL publik foto kartu.');
+    for (final target in uploadTargets) {
+      try {
+        await client.storage.from(target.bucket).uploadBinary(
+              target.path,
+              fileBytes,
+              fileOptions: FileOptions(
+                upsert: true,
+                contentType: contentType,
+                cacheControl: '3600',
+              ),
+            );
+        final publicUrl =
+            client.storage.from(target.bucket).getPublicUrl(target.path);
+        if (publicUrl.isNotEmpty) {
+          uploadedPublicUrl = '$publicUrl?t=$ts';
+          break;
+        }
+      } catch (e) {
+        lastUploadError = e.toString();
+      }
+    }
+
+    if (uploadedPublicUrl == null) {
+      throw Exception(
+        'Gagal mengunggah foto kartu ($lastUploadError). Pastikan migrasi SQL 20261207_uii_identity_verification.sql sudah dijalankan di Supabase Dashboard -> SQL Editor (atau gunakan foto <= 2 MB).',
+      );
     }
 
     final isDosen = requestedRole.toUpperCase() == 'DOSEN';
@@ -1769,22 +1788,34 @@ class SupabaseService {
     final reqRoleDb = isDosen ? 'dosen' : 'mahasiswa';
     final dept = '$studyProgram - $faculty';
 
-    await client.from('profiles').update({
-      'full_name': cleanName,
-      'nim_nip': cleanNim,
-      'requested_role': reqRoleDb,
-      'institution': UiiDirectory.institutionName,
-      'faculty': faculty,
-      'study_program': studyProgram,
-      'cohort_year': isDosen ? null : cohortYear,
-      'department': dept,
-      'phone': (phone ?? '').trim().isEmpty ? null : phone!.trim(),
-      'id_card_url': '$publicUrl?t=$ts',
-      'id_card_type': idCardType,
-      'verification_status': 'PENDING',
-      'verification_submitted_at': DateTime.now().toUtc().toIso8601String(),
-      'verification_rejection_reason': null,
-    }).eq('id', sbUser.id);
+    try {
+      await client.from('profiles').update({
+        'full_name': cleanName,
+        'nim_nip': cleanNim,
+        'requested_role': reqRoleDb,
+        'institution': UiiDirectory.institutionName,
+        'faculty': faculty,
+        'study_program': studyProgram,
+        'cohort_year': isDosen ? null : cohortYear,
+        'department': dept,
+        'phone': (phone ?? '').trim().isEmpty ? null : phone!.trim(),
+        'id_card_url': uploadedPublicUrl,
+        'id_card_type': idCardType,
+        'verification_status': 'PENDING',
+        'verification_submitted_at': DateTime.now().toUtc().toIso8601String(),
+        'verification_rejection_reason': null,
+      }).eq('id', sbUser.id);
+    } catch (e) {
+      final lowerMsg = e.toString().toLowerCase();
+      if (lowerMsg.contains('does not exist') ||
+          lowerMsg.contains('schema cache') ||
+          lowerMsg.contains('column')) {
+        throw Exception(
+          'Kolom verifikasi pada tabel profiles belum dibuat. Jalankan file SQL 20261207_uii_identity_verification.sql di Supabase Dashboard -> SQL Editor.',
+        );
+      }
+      rethrow;
+    }
 
     final refreshed = await getCurrentUserProfile();
     if (refreshed != null) {

@@ -667,28 +667,41 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
           : data.idCardFile.type === 'image/webp'
           ? 'webp'
           : 'jpg';
-      const storagePath = `${authUser.id}/id_card_${Date.now()}.${ext}`;
+      const ts = Date.now();
+      const uploadTargets: Array<{ bucket: string; path: string }> = [
+        { bucket: 'identity-cards', path: `${authUser.id}/id_card_${ts}.${ext}` },
+        { bucket: 'avatars', path: `${authUser.id}/id_card_${ts}.${ext}` },
+        { bucket: 'booking-documents', path: `${authUser.id}_id_card_${ts}.${ext}` },
+      ];
 
-      const { error: uploadErr } = await supabase.storage
-        .from('identity-cards')
-        .upload(storagePath, data.idCardFile, {
-          upsert: true,
-          contentType: data.idCardFile.type,
-          cacheControl: '3600',
-        });
-
-      if (uploadErr) {
-        return {
-          success: false,
-          error: `Gagal mengunggah foto kartu ke Supabase Storage: ${uploadErr.message}`,
-        };
+      let uploadedPublicUrl = '';
+      let lastUploadError = '';
+      for (const target of uploadTargets) {
+        const { error: uploadErr } = await supabase.storage
+          .from(target.bucket)
+          .upload(target.path, data.idCardFile, {
+            upsert: true,
+            contentType: data.idCardFile.type,
+            cacheControl: '3600',
+          });
+        if (!uploadErr) {
+          const { data: pubData } = supabase.storage
+            .from(target.bucket)
+            .getPublicUrl(target.path);
+          if (pubData?.publicUrl) {
+            uploadedPublicUrl = `${pubData.publicUrl}?t=${ts}`;
+            break;
+          }
+        } else {
+          lastUploadError = uploadErr.message;
+        }
       }
 
-      const { data: pubData } = supabase.storage
-        .from('identity-cards')
-        .getPublicUrl(storagePath);
-      if (!pubData?.publicUrl) {
-        return { success: false, error: 'Gagal mendapatkan URL publik foto kartu.' };
+      if (!uploadedPublicUrl) {
+        return {
+          success: false,
+          error: `Gagal mengunggah foto kartu (${lastUploadError || 'Bucket belum tersedia'}). Jalankan migrasi 20261207_uii_identity_verification.sql di Supabase SQL Editor atau gunakan foto <= 2 MB.`,
+        };
       }
 
       const idCardType = data.requestedRole === 'DOSEN' ? 'KTD' : 'KTM';
@@ -708,7 +721,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
             data.requestedRole === 'MAHASISWA' ? data.cohortYear || null : null,
           department: deptLabel,
           phone: data.phone?.trim() || null,
-          id_card_url: `${pubData.publicUrl}?t=${Date.now()}`,
+          id_card_url: uploadedPublicUrl,
           id_card_type: idCardType,
           verification_status: 'PENDING',
           verification_submitted_at: new Date().toISOString(),
@@ -717,9 +730,16 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
         .eq('id', authUser.id);
 
       if (updateErr) {
+        const lowerMsg = updateErr.message.toLowerCase();
+        const isSchemaMissing =
+          lowerMsg.includes('does not exist') ||
+          lowerMsg.includes('schema cache') ||
+          lowerMsg.includes('column');
         return {
           success: false,
-          error: `Gagal menyimpan pengajuan verifikasi: ${updateErr.message}`,
+          error: isSchemaMissing
+            ? 'Kolom verifikasi pada tabel profiles belum dibuat. Jalankan file SQL 20261207_uii_identity_verification.sql di Supabase Dashboard -> SQL Editor.'
+            : `Gagal menyimpan pengajuan verifikasi: ${updateErr.message}`,
         };
       }
 
@@ -883,13 +903,26 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     let isMounted = true;
     refreshData();
 
+    const isFreshOAuthSession = () =>
+      typeof window !== 'undefined' &&
+      window.sessionStorage.getItem('guildspace_fresh_oauth') === '1';
+
     const initSupabaseAuth = async () => {
       try {
         const { data, error } = await supabase.auth.getSession();
         if (!isMounted) return;
 
         if (!error && data.session?.user) {
-          await loadProfileFromSupabase(data.session.user);
+          const mapped = await loadProfileFromSupabase(data.session.user);
+          if (
+            !isFreshOAuthSession() &&
+            !isAdminRole(mapped.role) &&
+            mapped.verificationStatus === 'UNVERIFIED'
+          ) {
+            await supabase.auth.signOut();
+            StorageService.logout();
+            setIsAuthenticated(false);
+          }
           await Promise.all([
             fetchRoomsFromSupabase(),
             fetchFromSupabase(),
@@ -924,11 +957,18 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       if (!isMounted) return;
 
       if (event === 'SIGNED_OUT' || !session?.user) {
+        if (typeof window !== 'undefined') {
+          window.sessionStorage.removeItem('guildspace_fresh_oauth');
+        }
         StorageService.logout();
         setIsAuthenticated(false);
         setActiveTab('dashboard');
         setIsAuthLoading(false);
         return;
+      }
+
+      if (event === 'SIGNED_IN' && typeof window !== 'undefined') {
+        window.sessionStorage.setItem('guildspace_fresh_oauth', '1');
       }
 
       if (
@@ -937,7 +977,17 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
         event === 'USER_UPDATED' ||
         event === 'INITIAL_SESSION'
       ) {
-        await loadProfileFromSupabase(session.user);
+        const mapped = await loadProfileFromSupabase(session.user);
+        if (
+          event === 'INITIAL_SESSION' &&
+          !isFreshOAuthSession() &&
+          !isAdminRole(mapped.role) &&
+          mapped.verificationStatus === 'UNVERIFIED'
+        ) {
+          await supabase.auth.signOut();
+          StorageService.logout();
+          setIsAuthenticated(false);
+        }
         setIsAuthLoading(false);
         void fetchRoomsFromSupabase();
         void fetchFromSupabase();
@@ -1151,6 +1201,9 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   );
 
   const logout = async () => {
+    if (typeof window !== 'undefined') {
+      window.sessionStorage.removeItem('guildspace_fresh_oauth');
+    }
     try {
       await supabase.auth.signOut();
     } catch {

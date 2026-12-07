@@ -69,6 +69,9 @@ function AuthCallbackContent() {
           await new Promise((resolve) => setTimeout(resolve, 300));
         }
 
+        if (typeof window !== 'undefined') {
+          window.sessionStorage.setItem('guildspace_fresh_oauth', '1');
+        }
         router.replace('/');
       } catch (err) {
         const msg =

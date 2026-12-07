@@ -61,6 +61,7 @@ class _AuthGateState extends State<AuthGate> {
   StreamSubscription<UserModel>? _userSub;
   bool _isResolving = true;
   bool _isSignedIn = false;
+  bool _signedInDuringThisRun = false;
   UserModel? _activeUser;
 
   @override
@@ -82,6 +83,7 @@ class _AuthGateState extends State<AuthGate> {
       final session = data.session;
 
       if (event == AuthChangeEvent.signedOut || session == null) {
+        _signedInDuringThisRun = false;
         if (mounted) {
           setState(() {
             _isSignedIn = false;
@@ -92,11 +94,20 @@ class _AuthGateState extends State<AuthGate> {
         return;
       }
 
-      if (event == AuthChangeEvent.signedIn ||
-          event == AuthChangeEvent.tokenRefreshed ||
-          event == AuthChangeEvent.userUpdated ||
-          event == AuthChangeEvent.initialSession) {
-        _resolveProfile();
+      if (event == AuthChangeEvent.signedIn) {
+        _signedInDuringThisRun = true;
+        _resolveProfile(fromColdStart: false);
+        return;
+      }
+
+      if (event == AuthChangeEvent.tokenRefreshed ||
+          event == AuthChangeEvent.userUpdated) {
+        _resolveProfile(fromColdStart: false);
+        return;
+      }
+
+      if (event == AuthChangeEvent.initialSession) {
+        _resolveProfile(fromColdStart: true);
       }
     });
   }
@@ -113,14 +124,33 @@ class _AuthGateState extends State<AuthGate> {
       }
       return;
     }
-    await _resolveProfile();
+    await _resolveProfile(fromColdStart: true);
   }
 
-  Future<void> _resolveProfile() async {
+  Future<void> _resolveProfile({bool fromColdStart = false}) async {
     if (mounted) {
       setState(() => _isResolving = true);
     }
     final profile = await SupabaseService.syncCurrentUserFromSession();
+
+    // Saat aplikasi baru dibuka (cold start), jika akun belum terverifikasi dan
+    // masih berstatus UNVERIFIED, kembalikan ke layar Login Google (GCP) terlebih dahulu.
+    if (fromColdStart &&
+        !_signedInDuringThisRun &&
+        profile != null &&
+        !profile.isIdentityVerified &&
+        profile.verificationStatus == 'UNVERIFIED') {
+      await SupabaseService.signOut();
+      if (mounted) {
+        setState(() {
+          _activeUser = null;
+          _isSignedIn = false;
+          _isResolving = false;
+        });
+      }
+      return;
+    }
+
     if (mounted) {
       setState(() {
         _activeUser = profile;
