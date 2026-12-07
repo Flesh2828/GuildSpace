@@ -1,5 +1,11 @@
 export type UserRole = 'ADMIN' | 'MAHASISWA' | 'DOSEN' | 'STAF';
 
+export type IdentityVerificationStatus =
+  | 'UNVERIFIED'
+  | 'PENDING'
+  | 'APPROVED'
+  | 'REJECTED';
+
 export interface User {
   id: string;
   name: string;
@@ -13,6 +19,18 @@ export interface User {
   authProvider?: 'EMAIL' | 'GCP_GOOGLE' | 'SUPABASE_AUTH' | 'CAMPUS_SSO';
   ssoVerified?: boolean;
   ssoVerifiedAt?: string;
+  // Single-Campus (UII) Identity Verification
+  verificationStatus?: IdentityVerificationStatus;
+  requestedRole?: 'MAHASISWA' | 'DOSEN';
+  institution?: string;
+  faculty?: string;
+  studyProgram?: string;
+  cohortYear?: string;
+  idCardUrl?: string;
+  idCardType?: 'KTM' | 'KTD';
+  verificationSubmittedAt?: string;
+  verifiedAt?: string;
+  verificationRejectionReason?: string;
 }
 
 export type RoomStatus = 'ACTIVE' | 'INACTIVE' | 'MAINTENANCE';

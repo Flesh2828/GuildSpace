@@ -29,6 +29,7 @@ import {
   mapSupabaseProfileToUser,
   SupabaseAuthUserLike,
 } from '@/lib/authHelpers';
+import { UII_INSTITUTION_NAME } from '@/lib/uiiDirectory';
 import { validateGeofence, verifyDynamicQrToken } from '@/lib/qrGeofence';
 
 interface Toast {
@@ -56,6 +57,24 @@ interface AppContextType {
     avatarFile?: File | null;
     resetToGoogleAvatar?: boolean;
   }) => Promise<{ success: boolean; error?: string }>;
+  // UII Identity Verification (KTM / KTD + Admin Approval)
+  verificationRequests: User[];
+  fetchVerificationRequests: () => Promise<void>;
+  submitIdentityVerification: (data: {
+    requestedRole: 'MAHASISWA' | 'DOSEN';
+    fullName: string;
+    nimNip: string;
+    faculty: string;
+    studyProgram: string;
+    cohortYear?: string;
+    phone?: string;
+    idCardFile: File;
+  }) => Promise<{ success: boolean; error?: string }>;
+  reviewIdentityVerification: (
+    targetUserId: string,
+    decision: 'APPROVED' | 'REJECTED',
+    rejectionReason?: string
+  ) => Promise<{ success: boolean; error?: string }>;
   logout: () => Promise<void>;
   setCurrentUser: (user: User) => void;
   rooms: Room[];
@@ -264,6 +283,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   const [externalLogs, setExternalLogs] = useState<ExternalNotificationLog[]>([]);
   const [reportSchedule, setReportSchedule] = useState<ReportAutoSchedule>(INITIAL_REPORT_SCHEDULE);
   const [activeTab, setActiveTab] = useState<string>('dashboard');
+  const [verificationRequests, setVerificationRequests] = useState<User[]>([]);
   const [selectedRoomForBooking, setSelectedRoomForBooking] = useState<Room | null>(null);
   const [bookingSlotPrefill, setBookingSlotPrefill] = useState<BookingSlotPrefill | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -534,6 +554,31 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     }
   }, [mapSupabaseRowToGuild]);
 
+  const fetchVerificationRequests = React.useCallback(async () => {
+    try {
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('*')
+        .neq('role', 'admin')
+        .order('verification_submitted_at', { ascending: false, nullsFirst: false });
+
+      if (error || !Array.isArray(data)) return;
+
+      const mapped = data.map((row: Record<string, unknown>) =>
+        mapSupabaseProfileToUser(
+          {
+            id: String(row.id),
+            email: row.email ? String(row.email) : '',
+          },
+          row
+        )
+      );
+      setVerificationRequests(mapped);
+    } catch (e) {
+      console.warn('Gagal mengambil antrean verifikasi UII:', e);
+    }
+  }, []);
+
   const loadProfileFromSupabase = React.useCallback(
     async (authUser: SupabaseAuthUserLike): Promise<User> => {
       let profileRow: Record<string, unknown> | null = null;
@@ -562,9 +607,14 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       setNotifications(StorageService.getNotifications(mapped.id));
       setIsAuthenticated(true);
       setAuthError(null);
+      if (isAdminRole(mapped.role)) {
+        void fetchVerificationRequests();
+      } else {
+        setVerificationRequests([]);
+      }
       return mapped;
     },
-    []
+    [fetchVerificationRequests]
   );
 
   const refreshProfile = React.useCallback(async () => {
@@ -573,6 +623,151 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       await loadProfileFromSupabase(data.session.user);
     }
   }, [loadProfileFromSupabase]);
+
+  const submitIdentityVerification = React.useCallback(
+    async (data: {
+      requestedRole: 'MAHASISWA' | 'DOSEN';
+      fullName: string;
+      nimNip: string;
+      faculty: string;
+      studyProgram: string;
+      cohortYear?: string;
+      phone?: string;
+      idCardFile: File;
+    }): Promise<{ success: boolean; error?: string }> => {
+      const cleanName = data.fullName.trim();
+      const cleanNim = data.nimNip.trim();
+      if (!cleanName || !cleanNim) {
+        return { success: false, error: 'Nama lengkap dan NIM/NIDN wajib diisi.' };
+      }
+
+      const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+      if (!allowedTypes.includes(data.idCardFile.type)) {
+        return {
+          success: false,
+          error: 'Format foto KTM/KTD harus JPG, PNG, atau WebP.',
+        };
+      }
+      if (data.idCardFile.size > 5 * 1024 * 1024) {
+        return {
+          success: false,
+          error: 'Ukuran foto KTM/KTD maksimal 5 MB.',
+        };
+      }
+
+      const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
+      const authUser = sessionData.session?.user;
+      if (sessionErr || !authUser) {
+        return { success: false, error: 'Sesi login tidak ditemukan. Silakan masuk ulang.' };
+      }
+
+      const ext =
+        data.idCardFile.type === 'image/png'
+          ? 'png'
+          : data.idCardFile.type === 'image/webp'
+          ? 'webp'
+          : 'jpg';
+      const storagePath = `${authUser.id}/id_card_${Date.now()}.${ext}`;
+
+      const { error: uploadErr } = await supabase.storage
+        .from('identity-cards')
+        .upload(storagePath, data.idCardFile, {
+          upsert: true,
+          contentType: data.idCardFile.type,
+          cacheControl: '3600',
+        });
+
+      if (uploadErr) {
+        return {
+          success: false,
+          error: `Gagal mengunggah foto kartu ke Supabase Storage: ${uploadErr.message}`,
+        };
+      }
+
+      const { data: pubData } = supabase.storage
+        .from('identity-cards')
+        .getPublicUrl(storagePath);
+      if (!pubData?.publicUrl) {
+        return { success: false, error: 'Gagal mendapatkan URL publik foto kartu.' };
+      }
+
+      const idCardType = data.requestedRole === 'DOSEN' ? 'KTD' : 'KTM';
+      const requestedRoleDb = data.requestedRole === 'DOSEN' ? 'dosen' : 'mahasiswa';
+      const deptLabel = `${data.studyProgram} - ${data.faculty}`;
+
+      const { error: updateErr } = await supabase
+        .from('profiles')
+        .update({
+          full_name: cleanName,
+          nim_nip: cleanNim,
+          requested_role: requestedRoleDb,
+          institution: UII_INSTITUTION_NAME,
+          faculty: data.faculty,
+          study_program: data.studyProgram,
+          cohort_year:
+            data.requestedRole === 'MAHASISWA' ? data.cohortYear || null : null,
+          department: deptLabel,
+          phone: data.phone?.trim() || null,
+          id_card_url: `${pubData.publicUrl}?t=${Date.now()}`,
+          id_card_type: idCardType,
+          verification_status: 'PENDING',
+          verification_submitted_at: new Date().toISOString(),
+          verification_rejection_reason: null,
+        })
+        .eq('id', authUser.id);
+
+      if (updateErr) {
+        return {
+          success: false,
+          error: `Gagal menyimpan pengajuan verifikasi: ${updateErr.message}`,
+        };
+      }
+
+      await loadProfileFromSupabase(authUser);
+      addToast(
+        'Pengajuan berhasil dikirim! Menunggu persetujuan Admin UII.',
+        'success'
+      );
+      return { success: true };
+    },
+    [loadProfileFromSupabase, addToast]
+  );
+
+  const reviewIdentityVerification = React.useCallback(
+    async (
+      targetUserId: string,
+      decision: 'APPROVED' | 'REJECTED',
+      rejectionReason?: string
+    ): Promise<{ success: boolean; error?: string }> => {
+      if (!isAdminRole(currentUser.role)) {
+        return {
+          success: false,
+          error: 'Hanya Admin UII/Sarpras yang berwenang memverifikasi identitas.',
+        };
+      }
+
+      const { error } = await supabase.rpc('admin_review_identity_verification', {
+        p_target_user_id: targetUserId,
+        p_decision: decision,
+        p_rejection_reason: rejectionReason?.trim() || null,
+      });
+
+      if (error) {
+        addToast(`Gagal memproses verifikasi: ${error.message}`, 'error');
+        return { success: false, error: error.message };
+      }
+
+      await fetchVerificationRequests();
+      addToast(
+        decision === 'APPROVED'
+          ? 'Identitas civitas UII disetujui. Akun kini aktif penuh!'
+          : 'Pengajuan verifikasi ditolak. Pengguna diminta memperbaiki data.',
+        decision === 'APPROVED' ? 'success' : 'warning'
+      );
+      return { success: true };
+    },
+    [currentUser.role, fetchVerificationRequests, addToast]
+  );
 
   const updateProfile = React.useCallback(
     async (data: {
@@ -800,8 +995,11 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'guilds' }, () => {
         void fetchExtrasFromSupabase();
       })
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'profiles' }, () => {
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, () => {
         void refreshProfile();
+        if (isAdminRole(StorageService.getCurrentUser().role)) {
+          void fetchVerificationRequests();
+        }
       })
       .subscribe();
 
@@ -829,6 +1027,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     refreshData,
     loadProfileFromSupabase,
     refreshProfile,
+    fetchVerificationRequests,
     fetchRoomsFromSupabase,
     fetchFromSupabase,
     fetchExtrasFromSupabase,
@@ -1671,6 +1870,10 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
         signInWithGoogle,
         refreshProfile,
         updateProfile,
+        verificationRequests,
+        fetchVerificationRequests,
+        submitIdentityVerification,
+        reviewIdentityVerification,
         logout,
         setCurrentUser,
         rooms,

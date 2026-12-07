@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../config/uii_directory.dart';
 import '../models/room_model.dart';
 import 'oauth_platform_helper.dart';
 import '../models/reservation_model.dart';
@@ -95,6 +96,7 @@ class SupabaseService {
     _currentUser = profile;
     _isAuthenticated = true;
     _userStreamController.add(_currentUser);
+    initRealtime();
     unawaited(getRooms());
     unawaited(getAllReservations());
     unawaited(syncExtrasFromSupabase());
@@ -1699,6 +1701,132 @@ class SupabaseService {
         );
     _userStreamController.add(_currentUser);
     return _currentUser;
+  }
+
+  /// Unggah foto KTM (Mahasiswa) atau KTD/Surat Tugas (Dosen) & kirim pengajuan ke Admin UII
+  static Future<UserModel> submitIdentityVerification({
+    required String requestedRole, // 'MAHASISWA' atau 'DOSEN'
+    required String fullName,
+    required String nimNip,
+    required String faculty,
+    required String studyProgram,
+    String? cohortYear,
+    String? phone,
+    required String fileName,
+    required Uint8List fileBytes,
+  }) async {
+    final cleanName = fullName.trim();
+    final cleanNim = nimNip.trim();
+    if (cleanName.isEmpty || cleanNim.isEmpty) {
+      throw Exception('Nama lengkap dan NIM/NIDN wajib diisi.');
+    }
+    if (fileBytes.lengthInBytes > 5 * 1024 * 1024) {
+      throw Exception('Ukuran foto KTM/KTD maksimal 5 MB.');
+    }
+
+    final lower = fileName.toLowerCase();
+    final String ext;
+    final String contentType;
+    if (lower.endsWith('.png')) {
+      ext = 'png';
+      contentType = 'image/png';
+    } else if (lower.endsWith('.webp')) {
+      ext = 'webp';
+      contentType = 'image/webp';
+    } else if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) {
+      ext = 'jpg';
+      contentType = 'image/jpeg';
+    } else {
+      throw Exception('Format foto harus JPG, PNG, atau WebP.');
+    }
+
+    final sbUser = client.auth.currentUser;
+    if (sbUser == null) {
+      throw Exception('Sesi login tidak ditemukan. Silakan masuk ulang.');
+    }
+
+    final ts = DateTime.now().millisecondsSinceEpoch;
+    final storagePath = '${sbUser.id}/id_card_$ts.$ext';
+
+    await client.storage.from('identity-cards').uploadBinary(
+          storagePath,
+          fileBytes,
+          fileOptions: FileOptions(
+            upsert: true,
+            contentType: contentType,
+            cacheControl: '3600',
+          ),
+        );
+
+    final publicUrl =
+        client.storage.from('identity-cards').getPublicUrl(storagePath);
+    if (publicUrl.isEmpty) {
+      throw Exception('Gagal mendapatkan URL publik foto kartu.');
+    }
+
+    final isDosen = requestedRole.toUpperCase() == 'DOSEN';
+    final idCardType = isDosen ? 'KTD' : 'KTM';
+    final reqRoleDb = isDosen ? 'dosen' : 'mahasiswa';
+    final dept = '$studyProgram - $faculty';
+
+    await client.from('profiles').update({
+      'full_name': cleanName,
+      'nim_nip': cleanNim,
+      'requested_role': reqRoleDb,
+      'institution': UiiDirectory.institutionName,
+      'faculty': faculty,
+      'study_program': studyProgram,
+      'cohort_year': isDosen ? null : cohortYear,
+      'department': dept,
+      'phone': (phone ?? '').trim().isEmpty ? null : phone!.trim(),
+      'id_card_url': '$publicUrl?t=$ts',
+      'id_card_type': idCardType,
+      'verification_status': 'PENDING',
+      'verification_submitted_at': DateTime.now().toUtc().toIso8601String(),
+      'verification_rejection_reason': null,
+    }).eq('id', sbUser.id);
+
+    final refreshed = await getCurrentUserProfile();
+    if (refreshed != null) {
+      _currentUser = refreshed;
+      _userStreamController.add(_currentUser);
+    }
+    return _currentUser;
+  }
+
+  /// Ambil daftar pengajuan verifikasi identitas (khusus Admin UII)
+  static Future<List<UserModel>> getVerificationRequests() async {
+    final rows = await client
+        .from('profiles')
+        .select()
+        .neq('role', 'admin')
+        .order('verification_submitted_at', ascending: false);
+
+    return (rows as List)
+        .map((r) => UserModel.fromJson(Map<String, dynamic>.from(r)))
+        .toList();
+  }
+
+  /// Admin menyetujui atau menolak pengajuan verifikasi identitas UII
+  static Future<void> reviewIdentityVerification({
+    required String targetUserId,
+    required String decision, // 'APPROVED' atau 'REJECTED'
+    String? rejectionReason,
+  }) async {
+    if (!_currentUser.isAdmin) {
+      throw Exception(
+          'Hanya Admin UII/Sarpras yang berwenang memverifikasi identitas.');
+    }
+
+    await client.rpc(
+      'admin_review_identity_verification',
+      params: {
+        'p_target_user_id': targetUserId,
+        'p_decision': decision.toUpperCase(),
+        'p_rejection_reason':
+            (rejectionReason ?? '').trim().isEmpty ? null : rejectionReason!.trim(),
+      },
+    );
   }
 
   static Future<String?> uploadBookingDocument({

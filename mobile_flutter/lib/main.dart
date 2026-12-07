@@ -2,10 +2,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'config/supabase_config.dart';
+import 'models/user_model.dart';
 import 'services/supabase_service.dart';
 import 'theme/app_theme.dart';
 import 'utils/date_formatter.dart';
 import 'screens/login_screen.dart';
+import 'screens/identity_verification_screen.dart';
 import 'screens/main_navigation_screen.dart';
 import 'screens/booking_form_screen.dart';
 
@@ -56,13 +58,24 @@ class AuthGate extends StatefulWidget {
 
 class _AuthGateState extends State<AuthGate> {
   StreamSubscription<AuthState>? _authSub;
+  StreamSubscription<UserModel>? _userSub;
   bool _isResolving = true;
   bool _isSignedIn = false;
+  UserModel? _activeUser;
 
   @override
   void initState() {
     super.initState();
     _bootstrapSession();
+
+    _userSub = SupabaseService.userStream.listen((updated) {
+      if (mounted && updated.id.isNotEmpty) {
+        setState(() {
+          _activeUser = updated;
+          _isSignedIn = true;
+        });
+      }
+    });
 
     _authSub = Supabase.instance.client.auth.onAuthStateChange.listen((data) {
       final event = data.event;
@@ -72,6 +85,7 @@ class _AuthGateState extends State<AuthGate> {
         if (mounted) {
           setState(() {
             _isSignedIn = false;
+            _activeUser = null;
             _isResolving = false;
           });
         }
@@ -93,6 +107,7 @@ class _AuthGateState extends State<AuthGate> {
       if (mounted) {
         setState(() {
           _isSignedIn = false;
+          _activeUser = null;
           _isResolving = false;
         });
       }
@@ -108,6 +123,7 @@ class _AuthGateState extends State<AuthGate> {
     final profile = await SupabaseService.syncCurrentUserFromSession();
     if (mounted) {
       setState(() {
+        _activeUser = profile;
         _isSignedIn = profile != null;
         _isResolving = false;
       });
@@ -117,6 +133,7 @@ class _AuthGateState extends State<AuthGate> {
   @override
   void dispose() {
     _authSub?.cancel();
+    _userSub?.cancel();
     super.dispose();
   }
 
@@ -145,7 +162,16 @@ class _AuthGateState extends State<AuthGate> {
       );
     }
 
-    return _isSignedIn ? const MainNavigationScreen() : const LoginScreen();
+    if (!_isSignedIn || _activeUser == null) {
+      return const LoginScreen();
+    }
+    if (!_activeUser!.isIdentityVerified) {
+      return IdentityVerificationScreen(
+        user: _activeUser!,
+        onRefreshRequested: _resolveProfile,
+      );
+    }
+    return const MainNavigationScreen();
   }
 }
 

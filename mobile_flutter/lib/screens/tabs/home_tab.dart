@@ -16,6 +16,7 @@ import '../guild_hub_screen.dart';
 import '../integrations_screen.dart';
 import '../academic_sync_screen.dart';
 import '../admin_reports_screen.dart';
+import '../identity_approvals_screen.dart';
 
 class HomeTab extends StatefulWidget {
   final UserModel? userProfile;
@@ -322,7 +323,14 @@ class _HomeTabState extends State<HomeTab> {
           'color': Colors.blue.shade700,
           'screen': const AcademicSyncScreen(),
         },
-      if (isAdmin)
+      if (isAdmin) ...[
+        {
+          'label': 'Verifikasi KTM/KTD',
+          'sub': 'Akun Civitas UII',
+          'icon': Icons.verified_user_rounded,
+          'color': AppColors.statusPending,
+          'screen': const IdentityApprovalsScreen(),
+        },
         {
           'label': 'Export Sarpras',
           'sub': 'PDF & Excel',
@@ -330,6 +338,7 @@ class _HomeTabState extends State<HomeTab> {
           'color': AppColors.statusAvailable,
           'screen': const AdminReportsScreen(),
         },
+      ],
     ];
 
     return SizedBox(

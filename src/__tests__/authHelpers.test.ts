@@ -1,11 +1,14 @@
 import { describe, it, expect } from 'vitest';
 import {
   normalizeProfileRole,
+  normalizeVerificationStatus,
+  isUserIdentityVerified,
   isPengelolaRole,
   isAdminRole,
   getRoleDisplayLabel,
   mapSupabaseProfileToUser,
 } from '@/lib/authHelpers';
+import { detectUiiEmailBadge, UII_FACULTIES, UII_INSTITUTION_NAME } from '@/lib/uiiDirectory';
 
 describe('authHelpers & Supabase Profile RBAC Mapping', () => {
   it('normalizes lowercase and uppercase Supabase profile roles safely', () => {
@@ -64,5 +67,46 @@ describe('authHelpers & Supabase Profile RBAC Mapping', () => {
     );
     expect(mappedFallback.name).toBe('Hafidz T.');
     expect(mappedFallback.role).toBe('MAHASISWA');
+    expect(mappedFallback.verificationStatus).toBe('UNVERIFIED');
+    expect(isUserIdentityVerified(mappedFallback)).toBe(false);
+  });
+
+  it('enforces UII single-campus identity verification gate rules and email badges', () => {
+    expect(UII_INSTITUTION_NAME).toBe('Universitas Islam Indonesia');
+    expect(UII_FACULTIES.length).toBeGreaterThanOrEqual(8);
+
+    expect(detectUiiEmailBadge('25523049@students.uii.ac.id').category).toBe('UII_STUDENT');
+    expect(detectUiiEmailBadge('dosen@uii.ac.id').category).toBe('UII_STAFF');
+    expect(detectUiiEmailBadge('arviantasatya7@gmail.com').isOfficialUiiDomain).toBe(false);
+
+    expect(normalizeVerificationStatus('PENDING', 'MAHASISWA')).toBe('PENDING');
+    expect(normalizeVerificationStatus('UNVERIFIED', 'ADMIN')).toBe('APPROVED');
+
+    const pendingStudent = mapSupabaseProfileToUser(
+      { id: 'u1', email: 'arviantasatya7@gmail.com' },
+      {
+        id: 'u1',
+        role: 'mahasiswa',
+        requested_role: 'mahasiswa',
+        verification_status: 'PENDING',
+        id_card_type: 'KTM',
+        id_card_url: 'https://cdn.test/ktm.jpg',
+        faculty: 'Fakultas Teknologi Industri (FTI)',
+        study_program: 'Informatika',
+      }
+    );
+    expect(pendingStudent.verificationStatus).toBe('PENDING');
+    expect(pendingStudent.idCardType).toBe('KTM');
+    expect(isUserIdentityVerified(pendingStudent)).toBe(false);
+
+    const approvedStudent = { ...pendingStudent, verificationStatus: 'APPROVED' as const };
+    expect(isUserIdentityVerified(approvedStudent)).toBe(true);
+
+    const adminUser = mapSupabaseProfileToUser(
+      { id: 'a1', email: 'admin@gmail.com' },
+      { id: 'a1', role: 'admin', verification_status: 'UNVERIFIED' }
+    );
+    expect(adminUser.verificationStatus).toBe('APPROVED');
+    expect(isUserIdentityVerified(adminUser)).toBe(true);
   });
 });

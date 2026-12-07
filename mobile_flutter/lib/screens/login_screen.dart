@@ -120,11 +120,11 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'Smart Space Reservation & Guild Hub Workspace',
+                    'Portal Universitas Islam Indonesia (UII)',
                     textAlign: TextAlign.center,
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 12,
-                      fontWeight: FontWeight.w500,
+                      fontWeight: FontWeight.w600,
                       color: AppColors.textMuted,
                     ),
                   ),
@@ -185,7 +185,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         const SizedBox(height: 16),
 
                         Text(
-                          'Gunakan akun Google kampus (@uii.ac.id / @students.uii.ac.id) atau akun Google penguji yang terdaftar di whitelist. Hak akses Mahasiswa, Dosen, atau Admin ditetapkan otomatis oleh server.',
+                          'Portal khusus Universitas Islam Indonesia (UII). Login bebas dengan Google (@students.uii.ac.id, @uii.ac.id, atau @gmail.com), lalu unggah foto KTM / Kartu Dosen untuk verifikasi Admin.',
                           style: GoogleFonts.plusJakartaSans(
                             fontSize: 12,
                             height: 1.5,
@@ -313,15 +313,15 @@ class _LoginScreenState extends State<LoginScreen> {
                         _buildRoleRuleRow(
                           icon: Icons.school_outlined,
                           color: AppColors.brandTeal,
-                          title: 'Mahasiswa',
-                          desc: 'Email @students.uii.ac.id atau @gmail.com umum',
+                          title: 'Mahasiswa UII',
+                          desc: 'Email @students.uii.ac.id atau Google bebas + Verifikasi KTM UII',
                         ),
                         const SizedBox(height: 8),
                         _buildRoleRuleRow(
                           icon: Icons.menu_book_rounded,
                           color: AppColors.brandIndigo,
-                          title: 'Dosen / Pengelola',
-                          desc: 'Otomatis untuk domain @uii.ac.id atau whitelist dosen',
+                          title: 'Dosen / Pengelola UII',
+                          desc: 'Email @uii.ac.id atau Google bebas + Verifikasi KTD UII',
                         ),
                         const SizedBox(height: 8),
                         _buildRoleRuleRow(

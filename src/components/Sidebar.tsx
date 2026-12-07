@@ -18,6 +18,7 @@ import {
   Users,
   RefreshCw,
   MessageSquare,
+  UserCheck,
 } from 'lucide-react';
 
 interface SidebarProps {
@@ -26,9 +27,21 @@ interface SidebarProps {
 }
 
 export const Sidebar = ({ isOpenMobile, onCloseMobile }: SidebarProps) => {
-  const { currentUser, activeTab, setActiveTab, reservations, guilds, unavailabilities, resetAllData } = useApp();
+  const {
+    currentUser,
+    activeTab,
+    setActiveTab,
+    reservations,
+    verificationRequests,
+    guilds,
+    unavailabilities,
+    resetAllData,
+  } = useApp();
 
   const pendingApprovalsCount = reservations.filter((r) => r.status === 'PENDING').length;
+  const pendingVerificationsCount = verificationRequests.filter(
+    (u) => u.verificationStatus === 'PENDING'
+  ).length;
   const myPendingCount = reservations.filter(
     (r) => r.userId === currentUser.id && r.status === 'PENDING'
   ).length;
@@ -109,6 +122,15 @@ export const Sidebar = ({ isOpenMobile, onCloseMobile }: SidebarProps) => {
       icon: <CheckSquare2 className="w-4 h-4" />,
       badge: pendingApprovalsCount > 0 ? `${pendingApprovalsCount} Antrean` : null,
       badgeColor: 'bg-rose-500 text-white font-extrabold animate-pulse',
+      access: 'admin',
+    },
+    {
+      key: 'identity_verifications',
+      label: 'Verifikasi Akun UII',
+      icon: <UserCheck className="w-4 h-4" />,
+      badge:
+        pendingVerificationsCount > 0 ? `${pendingVerificationsCount} Baru` : null,
+      badgeColor: 'bg-amber-500 text-white font-extrabold animate-pulse',
       access: 'admin',
     },
     {

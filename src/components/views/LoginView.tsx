@@ -52,7 +52,7 @@ export const LoginView = () => {
               />
               <div>
                 <span className="text-xl font-extrabold tracking-tight block">GuildSpace</span>
-                <span className="text-xs text-teal-100">Smart Campus &amp; Guild Hub Workspace</span>
+                <span className="text-xs text-teal-100">Universitas Islam Indonesia (UII)</span>
               </div>
             </div>
 
@@ -102,7 +102,7 @@ export const LoginView = () => {
                   Masuk ke Portal GuildSpace
                 </h1>
                 <p className="text-xs text-slate-500 mt-1">
-                  Gunakan akun Google kampus (@uii.ac.id / @students.uii.ac.id) atau akun Google penguji terdaftar.
+                  Portal Khusus <strong>Universitas Islam Indonesia</strong> — Login bebas via Google (@students.uii.ac.id, @uii.ac.id, atau @gmail.com) lalu verifikasi KTM/KTD.
                 </p>
               </div>
               <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-brand-mint text-brand-tealDark border border-teal-200/80">
@@ -128,7 +128,7 @@ export const LoginView = () => {
                   Single Sign-On Terverifikasi
                 </div>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Hak akses (<strong>Mahasiswa</strong>, <strong>Dosen</strong>, atau <strong>Admin/Sarpras</strong>) ditentukan otomatis oleh server Supabase berdasarkan domain email dan tabel whitelist resmi.
+                  Setelah masuk dengan akun Google (GCP OAuth), <strong>Mahasiswa</strong> dan <strong>Dosen UII</strong> melampirkan foto <strong>KTM</strong> atau <strong>Kartu Dosen (KTD)</strong> untuk verifikasi keamanan oleh Admin sebelum dapat memesan ruangan UII.
                 </p>
               </div>
 
@@ -193,7 +193,7 @@ export const LoginView = () => {
                   <span>Mahasiswa</span>
                 </div>
                 <p className="text-slate-600 text-[10px] leading-snug">
-                  Domain <code className="font-mono">@students.uii.ac.id</code> atau <code className="font-mono">@gmail.com</code> umum.
+                  Bebas pakai <code className="font-mono">@students.uii.ac.id</code> atau <code className="font-mono">@gmail.com</code> + Verifikasi KTM UII.
                 </p>
               </div>
 
@@ -203,7 +203,7 @@ export const LoginView = () => {
                   <span>Dosen / Pengelola</span>
                 </div>
                 <p className="text-slate-600 text-[10px] leading-snug">
-                  Otomatis untuk domain <code className="font-mono">@uii.ac.id</code> atau whitelist dosen.
+                  Bebas pakai <code className="font-mono">@uii.ac.id</code> atau email Google lain + Verifikasi KTD UII.
                 </p>
               </div>
 

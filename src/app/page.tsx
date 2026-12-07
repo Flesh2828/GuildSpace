@@ -14,6 +14,8 @@ import { RoomManagementView } from '@/components/views/RoomManagementView';
 import { ReportsView } from '@/components/views/ReportsView';
 import { DocsView } from '@/components/views/DocsView';
 import { LoginView } from '@/components/views/LoginView';
+import { IdentityVerificationView } from '@/components/views/IdentityVerificationView';
+import { IdentityApprovalsView } from '@/components/views/IdentityApprovalsView';
 import { GuildHubView } from '@/components/views/GuildHubView';
 import { AcademicSyncView } from '@/components/views/AcademicSyncView';
 import { IntegrationsView } from '@/components/views/IntegrationsView';
@@ -26,7 +28,11 @@ import {
   CheckSquare2,
   Loader2,
 } from 'lucide-react';
-import { isAdminRole, isPengelolaRole } from '@/lib/authHelpers';
+import {
+  isAdminRole,
+  isPengelolaRole,
+  isUserIdentityVerified,
+} from '@/lib/authHelpers';
 
 export default function Home() {
   const {
@@ -56,6 +62,10 @@ export default function Home() {
     return <LoginView />;
   }
 
+  if (!isUserIdentityVerified(currentUser)) {
+    return <IdentityVerificationView />;
+  }
+
   const isPengelola = isPengelolaRole(currentUser.role);
   const isAdmin = isAdminRole(currentUser.role);
   const pendingCount = reservations.filter((r) =>
@@ -80,6 +90,8 @@ export default function Home() {
         return <IntegrationsView />;
       case 'approvals':
         return isAdmin ? <ApprovalsView /> : <DashboardView />;
+      case 'identity_verifications':
+        return isAdmin ? <IdentityApprovalsView /> : <DashboardView />;
       case 'academic_sync':
         return isPengelola ? <AcademicSyncView /> : <DashboardView />;
       case 'room_management':

@@ -8,6 +8,7 @@ import '../guild_hub_screen.dart';
 import '../integrations_screen.dart';
 import '../academic_sync_screen.dart';
 import '../admin_reports_screen.dart';
+import '../identity_approvals_screen.dart';
 
 class ProfileTab extends StatelessWidget {
   final UserModel? userProfile;
@@ -682,7 +683,17 @@ class ProfileTab extends StatelessWidget {
                         MaterialPageRoute(builder: (_) => const AcademicSyncScreen()),
                       ),
                     ),
-                  if (user.isAdmin)
+                  if (user.isAdmin) ...[
+                    _buildModuleTile(
+                      context,
+                      icon: Icons.verified_user_rounded,
+                      title: 'Verifikasi Akun & KTM/KTD UII',
+                      subtitle: 'Tinjau foto KTM Mahasiswa & KTD Dosen UII',
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                            builder: (_) => const IdentityApprovalsScreen()),
+                      ),
+                    ),
                     _buildModuleTile(
                       context,
                       icon: Icons.assessment_rounded,
@@ -692,6 +703,7 @@ class ProfileTab extends StatelessWidget {
                         MaterialPageRoute(builder: (_) => const AdminReportsScreen()),
                       ),
                     ),
+                  ],
                 ],
               ),
             ),
