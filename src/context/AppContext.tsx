@@ -312,7 +312,10 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     const loadedRooms = StorageService.getRooms();
     const loadedReservations = StorageService.getReservations();
     const loadedLogs = StorageService.getLogs();
-    const loadedNotifications = StorageService.getNotifications(loadedCurrentUser.id);
+    const loadedNotifications = StorageService.getNotifications(
+      loadedCurrentUser.id,
+      loadedCurrentUser.role
+    );
     const loadedGuilds = StorageService.getGuilds();
     const loadedUnavailabilities = StorageService.getUnavailabilities();
     const loadedIntegrations = StorageService.getIntegrations();
@@ -605,7 +608,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       StorageService.upsertAuthenticatedUser(mapped);
       setCurrentUserState(mapped);
       setAllUsers(StorageService.getUsers());
-      setNotifications(StorageService.getNotifications(mapped.id));
+      setNotifications(StorageService.getNotifications(mapped.id, mapped.role));
       setIsAuthenticated(true);
       setAuthError(null);
       if (isAdminRole(mapped.role)) {
@@ -1060,15 +1063,24 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       })
       .subscribe();
 
-    // Periodic 15-minute Anti Ghost-Booking Auto-Release sweep
+    // Periodic 15-minute Anti Ghost-Booking Auto-Release sweep (khusus Admin Sarpras agar tidak spam & tersinkronisasi ke Supabase)
     const autoReleaseInterval = setInterval(() => {
-      const released = StorageService.runAutoReleaseSweep(StorageService.getCurrentUser());
+      const actor = StorageService.getCurrentUser();
+      if (!isAdminRole(actor.role)) return;
+      const released = StorageService.runAutoReleaseSweep(actor);
       if (released.length > 0) {
         refreshData();
         addToast(
           `Auto-Release: ${released.length} reservasi dilepas otomatis (tidak check-in > 15 menit).`,
           'warning'
         );
+        void supabase
+          .from('reservations')
+          .update({ status: 'CANCELLED_GHOST' })
+          .in(
+            'id',
+            released.map((r) => r.id)
+          );
       }
     }, 30000);
 
@@ -1225,34 +1237,69 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   const setCurrentUser = (user: User) => {
     StorageService.setCurrentUser(user);
     setCurrentUserState(user);
-    setNotifications(StorageService.getNotifications(user.id));
+    setNotifications(StorageService.getNotifications(user.id, user.role));
   };
 
-  // Upload dokumen lampiran ke Supabase Storage bucket `booking-documents` (parity dengan Flutter)
+  // Upload dokumen lampiran ke Supabase Storage (booking-documents + fallback bucket gambar)
   const uploadBookingDocument = async (file: File): Promise<UploadDocumentResult> => {
     const cleanFileName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-    const storagePath = `${Date.now()}_${cleanFileName}`;
+    const ts = Date.now();
+    const { data: sessionData } = await supabase.auth.getSession();
+    const uid = sessionData.session?.user?.id || 'shared';
 
-    try {
-      const { error } = await supabase.storage
-        .from('booking-documents')
-        .upload(storagePath, file, { upsert: true });
+    const lower = cleanFileName.toLowerCase();
+    const isImage =
+      file.type.startsWith('image/') ||
+      /\.(jpg|jpeg|png|webp|gif)$/i.test(lower);
+    const ext = lower.endsWith('.png')
+      ? 'png'
+      : lower.endsWith('.webp')
+      ? 'webp'
+      : 'jpg';
+    const contentType =
+      file.type ||
+      (isImage
+        ? `image/${ext === 'jpg' ? 'jpeg' : ext}`
+        : lower.endsWith('.pdf')
+        ? 'application/pdf'
+        : 'application/octet-stream');
 
-      if (!error) {
-        const { data: pubData } = supabase.storage
-          .from('booking-documents')
-          .getPublicUrl(storagePath);
+    const uploadTargets: Array<{ bucket: string; path: string }> = [
+      { bucket: 'booking-documents', path: `${uid}/${ts}_${cleanFileName}` },
+    ];
+    if (isImage) {
+      uploadTargets.push(
+        { bucket: 'identity-cards', path: `${uid}/doc_${ts}.${ext}` },
+        { bucket: 'avatars', path: `${uid}/doc_${ts}.${ext}` }
+      );
+    }
 
-        if (pubData?.publicUrl) {
-          return {
-            url: pubData.publicUrl,
-            fileName: file.name,
-            isRemote: true,
-          };
+    for (const target of uploadTargets) {
+      try {
+        const { error } = await supabase.storage
+          .from(target.bucket)
+          .upload(target.path, file, {
+            upsert: true,
+            contentType,
+            cacheControl: '3600',
+          });
+
+        if (!error) {
+          const { data: pubData } = supabase.storage
+            .from(target.bucket)
+            .getPublicUrl(target.path);
+
+          if (pubData?.publicUrl) {
+            return {
+              url: `${pubData.publicUrl}?t=${ts}`,
+              fileName: file.name,
+              isRemote: true,
+            };
+          }
         }
+      } catch {
+        // lanjut ke fallback bucket berikutnya
       }
-    } catch {
-      // fallback ke local reference
     }
 
     // Fallback lokal menggunakan Base64 Data URL agar lampiran tetap dapat dilihat Admin meski offline / RLS membatasi
@@ -1609,6 +1656,13 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
         `Auto-Release selesai: ${released.length} jadwal ghost-booking dilepas.`,
         'warning'
       );
+      void supabase
+        .from('reservations')
+        .update({ status: 'CANCELLED_GHOST' })
+        .in(
+          'id',
+          released.map((r) => r.id)
+        );
     } else {
       addToast('Pemindaian selesai: Tidak ada booking melewati batas check-in 15 menit.', 'info');
     }
@@ -1906,7 +1960,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   };
 
   const markAllNotificationsAsRead = () => {
-    StorageService.markAllNotificationsRead(currentUser.id);
+    StorageService.markAllNotificationsRead(currentUser.id, currentUser.role);
     setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
     addToast('Semua notifikasi telah ditandai dibaca.', 'info');
   };

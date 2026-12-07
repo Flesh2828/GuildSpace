@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../models/reservation_model.dart';
 import '../theme/app_theme.dart';
 import '../utils/date_formatter.dart';
@@ -76,11 +77,22 @@ class ReservationDetailModal extends StatelessWidget {
 
   void _previewAttachment(BuildContext context, String attachment) {
     final cleanAttachment = attachment.trim();
-    final lower = cleanAttachment.toLowerCase();
-    final isImage = lower.endsWith('.png') ||
-        lower.endsWith('.jpg') ||
-        lower.endsWith('.jpeg') ||
-        lower.endsWith('.webp');
+    final isHttpUrl = cleanAttachment.startsWith('http://') ||
+        cleanAttachment.startsWith('https://');
+    final pathForExt = isHttpUrl
+        ? (Uri.tryParse(cleanAttachment)?.path.toLowerCase() ??
+            cleanAttachment.toLowerCase())
+        : cleanAttachment.toLowerCase();
+    final displayName = reservation.attachmentDisplayName ?? cleanAttachment;
+    final nameLower = displayName.toLowerCase();
+    final isImage = pathForExt.endsWith('.png') ||
+        pathForExt.endsWith('.jpg') ||
+        pathForExt.endsWith('.jpeg') ||
+        pathForExt.endsWith('.webp') ||
+        nameLower.endsWith('.png') ||
+        nameLower.endsWith('.jpg') ||
+        nameLower.endsWith('.jpeg') ||
+        nameLower.endsWith('.webp');
 
     // Cek bytes di cache in-memory SupabaseService
     final bytes = SupabaseService.getAttachmentBytes(cleanAttachment) ??
@@ -129,7 +141,7 @@ class ReservationDetailModal extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            cleanAttachment,
+                            displayName,
                             style: const TextStyle(
                               fontSize: 14,
                               fontWeight: FontWeight.bold,
@@ -160,10 +172,10 @@ class ReservationDetailModal extends StatelessWidget {
                   padding: const EdgeInsets.all(18),
                   child: Column(
                     children: [
-                      if (bytes != null) ...[
+                      if (bytes != null && isImage) ...[
                         Container(
                           decoration: BoxDecoration(
-                            color: Colors.black26,
+                            color: Colors.black12,
                             borderRadius: BorderRadius.circular(12),
                             border: Border.all(color: AppColors.borderSubtle),
                           ),
@@ -175,14 +187,15 @@ class ReservationDetailModal extends StatelessWidget {
                             child: Image.memory(
                               Uint8List.fromList(bytes),
                               fit: BoxFit.contain,
-                              errorBuilder: (_, __, ___) => _buildFallbackDocumentCard(cleanAttachment),
+                              errorBuilder: (_, __, ___) =>
+                                  _buildFallbackDocumentCard(ctx, displayName, cleanAttachment, isHttpUrl),
                             ),
                           ),
                         ),
-                      ] else if (cleanAttachment.startsWith('http')) ...[
+                      ] else if (isHttpUrl && isImage) ...[
                         Container(
                           decoration: BoxDecoration(
-                            color: Colors.black26,
+                            color: Colors.black12,
                             borderRadius: BorderRadius.circular(12),
                             border: Border.all(color: AppColors.borderSubtle),
                           ),
@@ -194,12 +207,24 @@ class ReservationDetailModal extends StatelessWidget {
                             child: Image.network(
                               cleanAttachment,
                               fit: BoxFit.contain,
-                              errorBuilder: (_, __, ___) => _buildFallbackDocumentCard(cleanAttachment),
+                              loadingBuilder: (context, child, loadingProgress) {
+                                if (loadingProgress == null) return child;
+                                return const Padding(
+                                  padding: EdgeInsets.all(40),
+                                  child: Center(
+                                    child: CircularProgressIndicator(
+                                      color: AppColors.primary,
+                                    ),
+                                  ),
+                                );
+                              },
+                              errorBuilder: (_, __, ___) =>
+                                  _buildFallbackDocumentCard(ctx, displayName, cleanAttachment, isHttpUrl),
                             ),
                           ),
                         ),
                       ] else ...[
-                        _buildFallbackDocumentCard(cleanAttachment),
+                        _buildFallbackDocumentCard(ctx, displayName, cleanAttachment, isHttpUrl),
                       ],
                       const SizedBox(height: 16),
                       Container(
@@ -211,12 +236,17 @@ class ReservationDetailModal extends StatelessWidget {
                         ),
                         child: Row(
                           children: [
-                            const Icon(Icons.verified_user_rounded,
-                                size: 16, color: AppColors.statusAvailable),
+                            Icon(
+                              isHttpUrl ? Icons.verified_user_rounded : Icons.warning_amber_rounded,
+                              size: 16,
+                              color: isHttpUrl ? AppColors.statusAvailable : AppColors.statusPending,
+                            ),
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                'Berkas valid diajukan oleh: ${reservation.userName} (${reservation.organization})',
+                                isHttpUrl
+                                    ? 'Berkas cloud diajukan oleh: ${reservation.userName} (${reservation.organization})'
+                                    : 'Lampiran "${displayName}" hanya menyimpan nama file lokal (belum terunggah ke cloud Storage).',
                                 style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
                               ),
                             ),
@@ -253,7 +283,12 @@ class ReservationDetailModal extends StatelessWidget {
     );
   }
 
-  Widget _buildFallbackDocumentCard(String filename) {
+  Widget _buildFallbackDocumentCard(
+    BuildContext ctx,
+    String filename,
+    String rawAttachment,
+    bool isHttpUrl,
+  ) {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(24),
@@ -268,13 +303,14 @@ class ReservationDetailModal extends StatelessWidget {
           Container(
             padding: const EdgeInsets.all(18),
             decoration: BoxDecoration(
-              color: AppColors.primary.withValues(alpha: 0.2),
+              color: (isHttpUrl ? AppColors.primary : AppColors.statusPending)
+                  .withValues(alpha: 0.18),
               shape: BoxShape.circle,
             ),
-            child: const Icon(
-              Icons.file_present_rounded,
+            child: Icon(
+              isHttpUrl ? Icons.file_present_rounded : Icons.cloud_off_rounded,
               size: 48,
-              color: AppColors.primaryLight,
+              color: isHttpUrl ? AppColors.primaryLight : AppColors.statusPending,
             ),
           ),
           const SizedBox(height: 16),
@@ -288,38 +324,43 @@ class ReservationDetailModal extends StatelessWidget {
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 6),
-          const Text(
-            'Format Dokumen Resmi Disertifikasi Sistem',
-            style: TextStyle(fontSize: 12, color: AppColors.textMuted),
+          Text(
+            isHttpUrl
+                ? 'Dokumen tersimpan di Cloud Supabase Storage'
+                : 'Berkas pengajuan ini belum tersinkron ke Cloud Storage',
+            style: const TextStyle(fontSize: 12, color: AppColors.textMuted),
+            textAlign: TextAlign.center,
           ),
-          const SizedBox(height: 16),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: AppColors.borderSubtle),
-            ),
-            child: const Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.check_circle_outline_rounded,
-                    size: 15, color: AppColors.statusAvailable),
-                SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    'Lampiran siap diverifikasi untuk persetujuan ruangan',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.statusAvailable,
+          if (isHttpUrl) ...[
+            const SizedBox(height: 16),
+            ElevatedButton.icon(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: rawAttachment));
+                if (ctx.mounted) {
+                  ScaffoldMessenger.of(ctx).showSnackBar(
+                    const SnackBar(
+                      content: Text(
+                          'Tautan dokumen disalin! Tempel di browser untuk membuka/mengunduh.'),
+                      backgroundColor: AppColors.statusAvailable,
                     ),
-                    textAlign: TextAlign.center,
-                  ),
-                ),
-              ],
+                  );
+                }
+              },
+              icon: const Icon(Icons.copy_rounded, size: 16),
+              label: const Text('Salin Link Dokumen'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: Colors.white,
+              ),
             ),
-          ),
+          ] else ...[
+            const SizedBox(height: 14),
+            const Text(
+              'Minta pemohon mengajukan ulang setelah bucket booking-documents aktif di Supabase.',
+              style: TextStyle(fontSize: 11, color: AppColors.textSecondary),
+              textAlign: TextAlign.center,
+            ),
+          ],
         ],
       ),
     );

@@ -231,5 +231,36 @@ describe('StorageService & Booking Business Logic', () => {
       expect(merged?.estimatedEnergyKwh).toBe(5.5);
       expect(merged?.attachmentFileName).toBe('proposal.pdf');
     });
+
+    it('routes Ghost-Booking alerts exclusively to Admin without duplicates', () => {
+      const admin = INITIAL_USERS[0];
+      const created = StorageService.createReservation({
+        userId: 'usr-mhs1',
+        roomId: 'room-auditorium',
+        userName: 'Mahasiswa Uji',
+        organization: 'BEM',
+        startTime: '2026-12-23T09:00:00.000Z',
+        endTime: '2026-12-23T11:00:00.000Z',
+        purpose: 'Seminar Uji Ghost Booking',
+        participantCount: 50,
+      });
+      expect(created.success).toBe(true);
+      const id = created.reservation!.id;
+
+      StorageService.updateReservationStatus(id, 'APPROVED', admin);
+      StorageService.expireGhostBooking(id, admin);
+      // Repeated expire call should not generate duplicate ghost notifications
+      StorageService.expireGhostBooking(id, admin);
+
+      const mhsNotifs = StorageService.getNotifications('usr-mhs1', 'MAHASISWA');
+      expect(mhsNotifs.some((n) => n.title.includes('Ghost-Booking'))).toBe(false);
+
+      const adminNotifs = StorageService.getNotifications(admin.id, 'ADMIN');
+      const matchingGhost = adminNotifs.filter(
+        (n) => n.reservationId === id && n.title.includes('Ghost-Booking')
+      );
+      expect(matchingGhost).toHaveLength(1);
+      expect(matchingGhost[0].userId).toBe('ROLE_ADMIN');
+    });
   });
 });

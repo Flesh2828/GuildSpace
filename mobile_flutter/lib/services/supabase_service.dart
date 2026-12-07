@@ -450,6 +450,10 @@ class SupabaseService {
 
     final newId = 'GS-${(100 + _cachedReservations.length + 1)}';
 
+    final isAttachmentHttp = attachmentFileName != null &&
+        (attachmentFileName.startsWith('http://') ||
+            attachmentFileName.startsWith('https://'));
+
     final newReservation = ReservationModel(
       id: newId,
       userId: _currentUser.id,
@@ -464,6 +468,10 @@ class SupabaseService {
       notes: notes != null && attachmentFileName != null
           ? '$notes [Lampiran: $attachmentFileName]'
           : notes ?? (attachmentFileName != null ? '[Lampiran: $attachmentFileName]' : null),
+      attachmentUrl: isAttachmentHttp ? attachmentFileName : null,
+      attachmentName: isAttachmentHttp
+          ? _extractDisplayNameFromUrl(attachmentFileName)
+          : attachmentFileName,
       status: 'PENDING',
       createdAt: DateTime.now(),
       room: targetRoom,
@@ -512,6 +520,8 @@ class SupabaseService {
         'participant_count': participantCount,
         'additional_facilities': additionalFacilities,
         'notes': newReservation.notes,
+        'attachment_url': newReservation.attachmentUrl,
+        'attachment_name': newReservation.attachmentName,
         'status': 'PENDING',
         'auto_category': mlPrediction?.naiveBayes.predictedCategory,
         'is_spam': mlPrediction?.naiveBayes.isSpam ?? false,
@@ -1911,24 +1921,90 @@ class SupabaseService {
     await refreshPendingVerificationCount();
   }
 
+  static String _extractDisplayNameFromUrl(String rawUrl) {
+    final uri = Uri.tryParse(rawUrl);
+    final seg = (uri != null && uri.pathSegments.isNotEmpty)
+        ? Uri.decodeComponent(uri.pathSegments.last)
+        : rawUrl.split('/').last.split('?').first;
+    final cleaned = seg.replaceFirst(RegExp(r'^\d{10,}_'), '');
+    return cleaned.isNotEmpty ? cleaned : seg;
+  }
+
   static Future<String?> uploadBookingDocument({
     required String fileName,
     required List<int> fileBytes,
   }) async {
     _attachmentBytesCache[fileName] = fileBytes;
-    try {
-      final cleanName = '${DateTime.now().millisecondsSinceEpoch}_$fileName';
-      await client.storage.from('booking-documents').uploadBinary(
-            cleanName,
-            fileBytes as dynamic,
-          );
-      final publicUrl = client.storage.from('booking-documents').getPublicUrl(cleanName);
-      _attachmentBytesCache[publicUrl] = fileBytes;
-      _attachmentBytesCache[cleanName] = fileBytes;
-      return publicUrl;
-    } catch (_) {
-      // Fallback filename reference
-      return fileName;
+    final bytes = Uint8List.fromList(fileBytes);
+    final safeName =
+        fileName.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+    final lower = safeName.toLowerCase();
+    final ts = DateTime.now().millisecondsSinceEpoch;
+    final uid = client.auth.currentUser?.id ?? 'shared';
+
+    final String contentType;
+    final bool isImage;
+    String ext = 'jpg';
+    if (lower.endsWith('.png')) {
+      contentType = 'image/png';
+      isImage = true;
+      ext = 'png';
+    } else if (lower.endsWith('.webp')) {
+      contentType = 'image/webp';
+      isImage = true;
+      ext = 'webp';
+    } else if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) {
+      contentType = 'image/jpeg';
+      isImage = true;
+      ext = 'jpg';
+    } else if (lower.endsWith('.pdf')) {
+      contentType = 'application/pdf';
+      isImage = false;
+    } else if (lower.endsWith('.docx')) {
+      contentType =
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+      isImage = false;
+    } else if (lower.endsWith('.doc')) {
+      contentType = 'application/msword';
+      isImage = false;
+    } else {
+      contentType = 'application/octet-stream';
+      isImage = false;
     }
+
+    final uploadTargets = <({String bucket, String path})>[
+      (bucket: 'booking-documents', path: '$uid/${ts}_$safeName'),
+      if (isImage) ...[
+        (bucket: 'identity-cards', path: '$uid/doc_$ts.$ext'),
+        (bucket: 'avatars', path: '$uid/doc_$ts.$ext'),
+      ],
+    ];
+
+    for (final target in uploadTargets) {
+      try {
+        await client.storage.from(target.bucket).uploadBinary(
+              target.path,
+              bytes,
+              fileOptions: FileOptions(
+                upsert: true,
+                contentType: contentType,
+                cacheControl: '3600',
+              ),
+            );
+        final publicUrl =
+            client.storage.from(target.bucket).getPublicUrl(target.path);
+        if (publicUrl.isNotEmpty) {
+          final finalUrl = '$publicUrl?t=$ts';
+          _attachmentBytesCache[finalUrl] = fileBytes;
+          _attachmentBytesCache[publicUrl] = fileBytes;
+          return finalUrl;
+        }
+      } catch (_) {
+        // Coba bucket fallback berikutnya
+      }
+    }
+
+    // Fallback nama file lokal jika seluruh bucket offline / belum dimigrasi
+    return fileName;
   }
 }

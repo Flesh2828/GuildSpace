@@ -22,6 +22,8 @@ class ReservationModel {
   final double? checkInDistanceMeters;
   final String? dynamicQrToken;
   final DateTime? autoReleasedAt;
+  final String? attachmentUrl;
+  final String? attachmentName;
 
   // Machine Learning Inference Fields (Linear Regression, Logistic Regression, Naive Bayes, SVM)
   final String? autoCategory;
@@ -53,6 +55,8 @@ class ReservationModel {
     this.checkInDistanceMeters,
     this.dynamicQrToken,
     this.autoReleasedAt,
+    this.attachmentUrl,
+    this.attachmentName,
     this.autoCategory,
     this.isSpam,
     this.noShowRiskScore,
@@ -101,6 +105,8 @@ class ReservationModel {
       autoReleasedAt: json['auto_released_at'] != null
           ? DateTime.tryParse(json['auto_released_at'] as String)
           : null,
+      attachmentUrl: json['attachment_url'] as String?,
+      attachmentName: json['attachment_name'] as String?,
       autoCategory: json['auto_category'] as String?,
       isSpam: json['is_spam'] as bool?,
       noShowRiskScore: (json['no_show_risk_score'] as num?)?.toDouble(),
@@ -146,26 +152,39 @@ class ReservationModel {
 
   String get roomDisplayName => room?.name ?? 'Ruangan #$roomId';
 
-  /// Ekstrak nama atau URL berkas lampiran yang tersimpan di dalam notes
+  /// Ekstrak nama atau URL berkas lampiran yang tersimpan di attachmentUrl atau notes
   String? get attachmentInfo {
-    if (notes == null || notes!.isEmpty) return null;
-    final regex = RegExp(r'\[Lampiran:\s*([^\]]+)\]');
-    final match = regex.firstMatch(notes!);
-    if (match != null && match.groupCount >= 1) {
-      return match.group(1)?.trim();
+    if (attachmentUrl != null &&
+        attachmentUrl!.trim().isNotEmpty &&
+        (attachmentUrl!.startsWith('http://') ||
+            attachmentUrl!.startsWith('https://'))) {
+      return attachmentUrl!.trim();
+    }
+    if (notes != null && notes!.isNotEmpty) {
+      final regex = RegExp(r'\[Lampiran:\s*([^\]]+)\]');
+      final match = regex.firstMatch(notes!);
+      if (match != null && match.groupCount >= 1) {
+        return match.group(1)?.trim();
+      }
+    }
+    if (attachmentName != null && attachmentName!.trim().isNotEmpty) {
+      return attachmentName!.trim();
     }
     return null;
   }
 
-  /// Nama tampilan ringkas untuk lampiran (memotong URL panjang / prefix timestamp)
+  /// Nama tampilan ringkas untuk lampiran (memotong URL panjang / query / prefix timestamp)
   String? get attachmentDisplayName {
+    if (attachmentName != null && attachmentName!.trim().isNotEmpty) {
+      return attachmentName!.trim();
+    }
     final raw = attachmentInfo;
     if (raw == null || raw.isEmpty) return null;
     if (raw.startsWith('http://') || raw.startsWith('https://')) {
       final uri = Uri.tryParse(raw);
       final seg = (uri != null && uri.pathSegments.isNotEmpty)
           ? Uri.decodeComponent(uri.pathSegments.last)
-          : raw.split('/').last;
+          : raw.split('/').last.split('?').first;
       final cleaned = seg.replaceFirst(RegExp(r'^\d{10,}_'), '');
       return cleaned.isNotEmpty ? cleaned : seg;
     }
@@ -228,6 +247,8 @@ class ReservationModel {
       checkInDistanceMeters: checkInDistanceMeters ?? this.checkInDistanceMeters,
       dynamicQrToken: dynamicQrToken ?? this.dynamicQrToken,
       autoReleasedAt: autoReleasedAt ?? this.autoReleasedAt,
+      attachmentUrl: attachmentUrl ?? this.attachmentUrl,
+      attachmentName: attachmentName ?? this.attachmentName,
       autoCategory: autoCategory ?? this.autoCategory,
       isSpam: isSpam ?? this.isSpam,
       noShowRiskScore: noShowRiskScore ?? this.noShowRiskScore,

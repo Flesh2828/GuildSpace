@@ -1,5 +1,6 @@
 import {
   User,
+  UserRole,
   Room,
   Reservation,
   ReservationLog,
@@ -504,6 +505,7 @@ export const StorageService = {
     let notifTitle = '';
     let notifType: InAppNotification['type'] = 'INFO';
     let notifMessage = '';
+    let notifTargetUserId = currentReservation.userId;
 
     if (newStatus === 'APPROVED') {
       notifTitle = 'Reservasi Disetujui! ✅';
@@ -516,7 +518,8 @@ export const StorageService = {
     } else if (newStatus === 'CANCELLED_GHOST') {
       notifTitle = 'Ghost-Booking Terdeteksi ⚠️';
       notifType = 'DANGER';
-      notifMessage = `Reservasi ${room?.name || ''} otomatis dibatalkan karena batas waktu scan 15 menit telah terlewati.`;
+      notifTargetUserId = 'ROLE_ADMIN';
+      notifMessage = `Reservasi ${currentReservation.id} (${room?.name || ''} • ${currentReservation.userName}) otomatis dilepas karena batas waktu scan 15 menit telah terlewati.`;
     } else if (newStatus === 'REJECTED') {
       notifTitle = 'Pengajuan Ditolak ❌';
       notifType = 'DANGER';
@@ -527,17 +530,27 @@ export const StorageService = {
       notifMessage = `Reservasi ${room?.name || ''} berhasil dibatalkan.`;
     }
 
-    notifications.unshift({
-      id: `notif-${Date.now()}`,
-      userId: currentReservation.userId,
-      reservationId: currentReservation.id,
-      title: notifTitle,
-      message: notifMessage,
-      type: notifType,
-      isRead: false,
-      createdAt: new Date().toISOString(),
-    });
-    safeSet(STORAGE_KEYS.NOTIFICATIONS, notifications);
+    const isDuplicateGhostNotif =
+      newStatus === 'CANCELLED_GHOST' &&
+      notifications.some(
+        (n) =>
+          n.reservationId === currentReservation.id &&
+          n.title.includes('Ghost-Booking')
+      );
+
+    if (!isDuplicateGhostNotif) {
+      notifications.unshift({
+        id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        userId: notifTargetUserId,
+        reservationId: currentReservation.id,
+        title: notifTitle,
+        message: notifMessage,
+        type: notifType,
+        isRead: false,
+        createdAt: new Date().toISOString(),
+      });
+      safeSet(STORAGE_KEYS.NOTIFICATIONS, notifications);
+    }
 
     return { success: true };
   },
@@ -907,10 +920,19 @@ export const StorageService = {
   },
 
   // NOTIFICATIONS
-  getNotifications: (userId?: string): InAppNotification[] => {
+  getNotifications: (userId?: string, userRole?: UserRole): InAppNotification[] => {
     const all = safeGet(STORAGE_KEYS.NOTIFICATIONS, INITIAL_NOTIFICATIONS);
     if (!userId) return all;
-    return all.filter((n) => n.userId === userId || n.userId === 'all');
+    const isAdmin = userRole === 'ADMIN';
+    return all.filter((n) => {
+      if (isAdmin) {
+        return n.userId === userId || n.userId === 'all' || n.userId === 'ROLE_ADMIN';
+      }
+      if (n.userId === 'ROLE_ADMIN' || n.title.includes('Ghost-Booking')) {
+        return false;
+      }
+      return n.userId === userId || n.userId === 'all';
+    });
   },
 
   markNotificationRead: (id: string): void => {
@@ -922,10 +944,15 @@ export const StorageService = {
     }
   },
 
-  markAllNotificationsRead: (userId: string): void => {
+  markAllNotificationsRead: (userId: string, userRole?: UserRole): void => {
     const notifs = safeGet(STORAGE_KEYS.NOTIFICATIONS, INITIAL_NOTIFICATIONS);
+    const isAdmin = userRole === 'ADMIN';
     notifs.forEach((n) => {
-      if (n.userId === userId || n.userId === 'all') {
+      if (
+        n.userId === userId ||
+        n.userId === 'all' ||
+        (isAdmin && n.userId === 'ROLE_ADMIN')
+      ) {
         n.isRead = true;
       }
     });
