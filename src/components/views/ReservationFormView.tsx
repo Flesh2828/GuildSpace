@@ -33,6 +33,36 @@ import {
 } from 'lucide-react';
 import { AiSmartBookingResult } from '@/lib/aiSmartBooking';
 
+const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
+
+function getWibDateString(daysOffset = 0): string {
+  const wib = new Date(Date.now() + WIB_OFFSET_MS);
+  wib.setUTCDate(wib.getUTCDate() + daysOffset);
+  const yyyy = wib.getUTCFullYear();
+  const mm = String(wib.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(wib.getUTCDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function getRealtimeDefaultSlot(): { date: string; startTime: string; endTime: string } {
+  const wibNow = new Date(Date.now() + WIB_OFFSET_MS);
+  const wibHour = wibNow.getUTCHours();
+  if (wibHour < 17) {
+    const startH = Math.max(8, wibHour + 1);
+    const endH = Math.min(startH + 2, 18);
+    return {
+      date: getWibDateString(0),
+      startTime: `${String(startH).padStart(2, '0')}:00`,
+      endTime: `${String(endH).padStart(2, '0')}:00`,
+    };
+  }
+  return {
+    date: getWibDateString(1),
+    startTime: '08:00',
+    endTime: '10:00',
+  };
+}
+
 export const ReservationFormView = () => {
   const {
     currentUser,
@@ -52,16 +82,16 @@ export const ReservationFormView = () => {
     selectedRoomForBooking?.id || rooms.find((r) => r.status === 'ACTIVE')?.id || rooms[0]?.id || ''
   );
 
+  const defaultRealtimeSlot = useMemo(() => getRealtimeDefaultSlot(), []);
   const [userName, setUserName] = useState(currentUser.name || '');
   const [organization, setOrganization] = useState(currentUser.department || '');
-  const [date, setDate] = useState(() => {
-    if (bookingSlotPrefill?.date) return bookingSlotPrefill.date;
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    return tomorrow.toISOString().split('T')[0];
-  });
-  const [startTime, setStartTime] = useState(bookingSlotPrefill?.startTime || '09:00');
-  const [endTime, setEndTime] = useState(bookingSlotPrefill?.endTime || '11:00');
+  const [date, setDate] = useState(() => bookingSlotPrefill?.date || defaultRealtimeSlot.date);
+  const [startTime, setStartTime] = useState(
+    bookingSlotPrefill?.startTime || defaultRealtimeSlot.startTime
+  );
+  const [endTime, setEndTime] = useState(
+    bookingSlotPrefill?.endTime || defaultRealtimeSlot.endTime
+  );
   const [participantCount, setParticipantCount] = useState<number>(30);
   const [purpose, setPurpose] = useState(bookingSlotPrefill?.purpose || '');
   const [linkedGuildId, setLinkedGuildId] = useState<string | undefined>(bookingSlotPrefill?.guildId);
@@ -91,7 +121,7 @@ export const ReservationFormView = () => {
     setIsAiParsing(true);
     setAiError(null);
     try {
-      const todayIso = new Date().toISOString().split('T')[0];
+      const todayIso = getWibDateString(0);
       const res = await fetch('/api/ai/smart-booking', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

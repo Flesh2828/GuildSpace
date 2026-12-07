@@ -25,6 +25,25 @@ function getWibDateString(daysOffset = 0): string {
   return `${yyyy}-${mm}-${dd}`;
 }
 
+function getRealtimeManualSlot(): { date: string; start: string; end: string } {
+  const wibNow = new Date(Date.now() + WIB_OFFSET_MS);
+  const wibHour = wibNow.getUTCHours();
+  if (wibHour < 17) {
+    const startH = Math.max(8, wibHour + 1);
+    const endH = Math.min(startH + 2, 18);
+    return {
+      date: getWibDateString(0),
+      start: `${String(startH).padStart(2, '0')}:00`,
+      end: `${String(endH).padStart(2, '0')}:00`,
+    };
+  }
+  return {
+    date: getWibDateString(1),
+    start: '08:00',
+    end: '10:00',
+  };
+}
+
 export const AcademicSyncView = () => {
   const {
     rooms,
@@ -43,10 +62,11 @@ export const AcademicSyncView = () => {
   });
 
   // Manual block state
+  const defaultManualSlot = useMemo(() => getRealtimeManualSlot(), []);
   const [manualRoomId, setManualRoomId] = useState(rooms[0]?.id || 'room-smart-class');
-  const [manualDate, setManualDate] = useState(() => getWibDateString(0));
-  const [manualStart, setManualStart] = useState('08:00');
-  const [manualEnd, setManualEnd] = useState('10:00');
+  const [manualDate, setManualDate] = useState(() => defaultManualSlot.date);
+  const [manualStart, setManualStart] = useState(() => defaultManualSlot.start);
+  const [manualEnd, setManualEnd] = useState(() => defaultManualSlot.end);
   const [manualCourseCode, setManualCourseCode] = useState('IF202');
   const [manualReason, setManualReason] = useState('Kuliah Reguler / Blokir Sarpras');
   const [manualError, setManualError] = useState<string | null>(null);

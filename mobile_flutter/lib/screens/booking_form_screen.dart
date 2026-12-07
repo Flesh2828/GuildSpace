@@ -110,7 +110,19 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
       _purposeController.text = widget.initialPurpose!;
     }
 
-    _selectedDate = widget.initialDate ?? DateTime.now();
+    final now = DateTime.now();
+    if (now.hour < 17) {
+      final startH = (now.hour + 1) < 8 ? 8 : (now.hour + 1);
+      final endH = (startH + 2) > 18 ? 18 : (startH + 2);
+      _selectedDate = widget.initialDate ?? DateTime(now.year, now.month, now.day);
+      _startTime = TimeOfDay(hour: startH, minute: 0);
+      _endTime = TimeOfDay(hour: endH, minute: 0);
+    } else {
+      final tmr = now.add(const Duration(days: 1));
+      _selectedDate = widget.initialDate ?? DateTime(tmr.year, tmr.month, tmr.day);
+      _startTime = const TimeOfDay(hour: 8, minute: 0);
+      _endTime = const TimeOfDay(hour: 10, minute: 0);
+    }
 
     if (widget.initialStartHour != null) {
       final parts = widget.initialStartHour!.split(':');

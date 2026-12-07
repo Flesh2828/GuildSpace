@@ -114,9 +114,22 @@ class _AcademicSyncScreenState extends State<AcademicSyncScreen> {
     final rooms = SupabaseService.cachedRooms;
     String selectedRoomId =
         rooms.isNotEmpty ? rooms.first.id : 'room-smart-class';
-    DateTime selectedDate = DateTime.now().add(const Duration(days: 1));
-    TimeOfDay startTime = const TimeOfDay(hour: 8, minute: 0);
-    TimeOfDay endTime = const TimeOfDay(hour: 10, minute: 0);
+    final now = DateTime.now();
+    late DateTime selectedDate;
+    late TimeOfDay startTime;
+    late TimeOfDay endTime;
+    if (now.hour < 17) {
+      final startH = (now.hour + 1) < 8 ? 8 : (now.hour + 1);
+      final endH = (startH + 2) > 18 ? 18 : (startH + 2);
+      selectedDate = DateTime(now.year, now.month, now.day);
+      startTime = TimeOfDay(hour: startH, minute: 0);
+      endTime = TimeOfDay(hour: endH, minute: 0);
+    } else {
+      final tmr = now.add(const Duration(days: 1));
+      selectedDate = DateTime(tmr.year, tmr.month, tmr.day);
+      startTime = const TimeOfDay(hour: 8, minute: 0);
+      endTime = const TimeOfDay(hour: 10, minute: 0);
+    }
     final reasonCtrl =
         TextEditingController(text: 'Kuliah Reguler / Blokir Sarpras');
     final codeCtrl = TextEditingController(text: 'IF208');
