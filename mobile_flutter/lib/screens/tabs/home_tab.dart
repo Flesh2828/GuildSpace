@@ -74,6 +74,8 @@ class _HomeTabState extends State<HomeTab> {
       final results = await Future.wait([
         SupabaseService.getRooms(),
         SupabaseService.getAllReservations(),
+        if ((widget.userProfile ?? SupabaseService.currentUser).isAdmin)
+          SupabaseService.refreshPendingVerificationCount(),
       ]);
 
       if (mounted) {
@@ -330,6 +332,7 @@ class _HomeTabState extends State<HomeTab> {
           'icon': Icons.verified_user_rounded,
           'color': AppColors.statusPending,
           'screen': const IdentityApprovalsScreen(),
+          'isVerification': true,
         },
         {
           'label': 'Export Sarpras',
@@ -341,64 +344,106 @@ class _HomeTabState extends State<HomeTab> {
       ],
     ];
 
-    return SizedBox(
-      height: 76,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        itemCount: items.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 10),
-        itemBuilder: (context, idx) {
-          final item = items[idx];
-          return InkWell(
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => item['screen'] as Widget),
-            ),
-            borderRadius: BorderRadius.circular(18),
-            child: GlassCard(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: (item['color'] as Color).withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Icon(
-                      item['icon'] as IconData,
-                      size: 18,
-                      color: item['color'] as Color,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.center,
+    return StreamBuilder<int>(
+      stream: SupabaseService.pendingVerificationCountStream,
+      initialData: SupabaseService.pendingVerificationCount,
+      builder: (context, snapshot) {
+        final pendingVerifCount = snapshot.data ?? 0;
+        return SizedBox(
+          height: 76,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: items.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 10),
+            itemBuilder: (context, idx) {
+              final item = items[idx];
+              final showVerifBadge =
+                  item['isVerification'] == true && pendingVerifCount > 0;
+              return InkWell(
+                onTap: () async {
+                  await Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => item['screen'] as Widget),
+                  );
+                  if (item['isVerification'] == true) {
+                    await SupabaseService.refreshPendingVerificationCount();
+                  }
+                },
+                borderRadius: BorderRadius.circular(18),
+                child: GlassCard(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(
-                        item['label'] as String,
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.textPrimary,
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color:
+                              (item['color'] as Color).withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Icon(
+                          item['icon'] as IconData,
+                          size: 18,
+                          color: item['color'] as Color,
                         ),
                       ),
-                      Text(
-                        item['sub'] as String,
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 10,
-                          color: AppColors.textMuted,
-                        ),
+                      const SizedBox(width: 10),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                item['label'] as String,
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.textPrimary,
+                                ),
+                              ),
+                              if (showVerifBadge) ...[
+                                const SizedBox(width: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 6, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.statusRejected,
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(
+                                    pendingVerifCount > 99
+                                        ? '99+'
+                                        : '$pendingVerifCount',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                          Text(
+                            item['sub'] as String,
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 10,
+                              color: AppColors.textMuted,
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
+                ),
+              );
+            },
+          ),
+        );
+      },
     );
   }
 

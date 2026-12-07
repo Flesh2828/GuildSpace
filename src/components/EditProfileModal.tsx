@@ -29,6 +29,7 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({ isOpen, onCl
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [fullName, setFullName] = useState(currentUser.name);
+  const [phone, setPhone] = useState(currentUser.phone || '');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(currentUser.avatarUrl || null);
   const [resetToGoogleAvatar, setResetToGoogleAvatar] = useState(false);
@@ -38,12 +39,13 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({ isOpen, onCl
   useEffect(() => {
     if (!isOpen) return;
     setFullName(currentUser.name);
+    setPhone(currentUser.phone || '');
     setSelectedFile(null);
     setPreviewUrl(currentUser.avatarUrl || null);
     setResetToGoogleAvatar(false);
     setErrorMsg('');
     setIsSaving(false);
-  }, [isOpen, currentUser.name, currentUser.avatarUrl]);
+  }, [isOpen, currentUser.name, currentUser.phone, currentUser.avatarUrl]);
 
   useEffect(() => {
     return () => {
@@ -116,6 +118,7 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({ isOpen, onCl
     try {
       const res = await updateProfile({
         fullName: cleanName,
+        phone: phone.trim(),
         avatarFile: selectedFile,
         resetToGoogleAvatar,
       });
@@ -251,6 +254,25 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({ isOpen, onCl
               disabled={isSaving}
               placeholder="Masukkan nama lengkap Anda"
               className="w-full px-3.5 py-2.5 text-xs sm:text-sm rounded-2xl glass-input text-slate-900 font-semibold focus:outline-none focus:ring-2 focus:ring-brand-teal/30"
+            />
+          </div>
+
+          {/* Phone / WhatsApp Field */}
+          <div className="space-y-1.5">
+            <label className="text-xs font-extrabold text-slate-800 block">
+              Nomor WhatsApp / Telepon
+            </label>
+            <input
+              type="tel"
+              value={phone}
+              onChange={(e) => {
+                setPhone(e.target.value);
+                if (errorMsg) setErrorMsg('');
+              }}
+              maxLength={20}
+              disabled={isSaving}
+              placeholder="Contoh: 081234567890"
+              className="w-full px-3.5 py-2.5 text-xs sm:text-sm rounded-2xl glass-input text-slate-900 font-semibold font-mono focus:outline-none focus:ring-2 focus:ring-brand-teal/30"
             />
           </div>
 

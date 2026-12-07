@@ -108,6 +108,8 @@ class UserModel {
 
   UserModel copyWith({
     String? name,
+    String? phone,
+    bool clearPhone = false,
     String? avatarUrl,
     bool clearAvatar = false,
     String? verificationStatus,
@@ -118,7 +120,7 @@ class UserModel {
       email: email,
       role: role,
       department: department,
-      phone: phone,
+      phone: clearPhone ? null : (phone ?? this.phone),
       avatarUrl: clearAvatar ? null : (avatarUrl ?? this.avatarUrl),
       nimNip: nimNip,
       authProvider: authProvider,

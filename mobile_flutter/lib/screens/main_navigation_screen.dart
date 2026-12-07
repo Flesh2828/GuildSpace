@@ -27,7 +27,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   UserModel _currentUser = SupabaseService.currentUser;
   StreamSubscription<UserModel>? _userSubscription;
   StreamSubscription<List<ReservationModel>>? _reservationsSubscription;
+  StreamSubscription<int>? _verificationCountSub;
   int _pendingCount = 0;
+  int _pendingVerifCount = SupabaseService.pendingVerificationCount;
 
   @override
   void initState() {
@@ -38,6 +40,16 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         setState(() {
           _currentUser = updatedUser;
         });
+        if (updatedUser.isAdmin) {
+          unawaited(SupabaseService.refreshPendingVerificationCount());
+        }
+      }
+    });
+
+    _verificationCountSub =
+        SupabaseService.pendingVerificationCountStream.listen((count) {
+      if (mounted) {
+        setState(() => _pendingVerifCount = count);
       }
     });
 
@@ -58,6 +70,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   void dispose() {
     _userSubscription?.cancel();
     _reservationsSubscription?.cancel();
+    _verificationCountSub?.cancel();
     super.dispose();
   }
 
@@ -302,6 +315,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         onFabPressed: _openBookingForm,
         isAdmin: isAdmin,
         pendingCount: _pendingCount,
+        profileBadgeCount: isAdmin ? _pendingVerifCount : 0,
       ),
     );
   }

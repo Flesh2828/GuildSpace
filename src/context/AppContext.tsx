@@ -54,6 +54,7 @@ interface AppContextType {
   refreshProfile: () => Promise<void>;
   updateProfile: (data: {
     fullName: string;
+    phone?: string;
     avatarFile?: File | null;
     resetToGoogleAvatar?: boolean;
   }) => Promise<{ success: boolean; error?: string }>;
@@ -792,6 +793,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   const updateProfile = React.useCallback(
     async (data: {
       fullName: string;
+      phone?: string;
       avatarFile?: File | null;
       resetToGoogleAvatar?: boolean;
     }): Promise<{ success: boolean; error?: string }> => {
@@ -801,6 +803,10 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       }
       if (cleanName.length > 100) {
         return { success: false, error: 'Nama tampilan maksimal 100 karakter.' };
+      }
+      const cleanPhone = (data.phone ?? '').trim();
+      if (cleanPhone.length > 20) {
+        return { success: false, error: 'Nomor WhatsApp / Telepon maksimal 20 karakter.' };
       }
 
       const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
@@ -865,6 +871,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
         .from('profiles')
         .update({
           full_name: cleanName,
+          phone: cleanPhone || null,
           avatar_url: nextAvatarUrl ?? null,
         })
         .eq('id', authUser.id)
@@ -886,7 +893,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
           avatar_url: nextAvatarUrl ?? null,
           role: currentUser.role.toLowerCase(),
           department: currentUser.department,
-          phone: currentUser.phone,
+          phone: cleanPhone || null,
         }
       );
 

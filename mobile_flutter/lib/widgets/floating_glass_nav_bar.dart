@@ -10,6 +10,7 @@ class FloatingGlassNavBar extends StatelessWidget {
   final VoidCallback? onFabPressed;
   final bool isAdmin;
   final int pendingCount;
+  final int profileBadgeCount;
 
   const FloatingGlassNavBar({
     super.key,
@@ -18,6 +19,7 @@ class FloatingGlassNavBar extends StatelessWidget {
     this.onFabPressed,
     required this.isAdmin,
     this.pendingCount = 0,
+    this.profileBadgeCount = 0,
   });
 
   @override
@@ -85,6 +87,7 @@ class FloatingGlassNavBar extends StatelessWidget {
                 icon: Icons.person_outline_rounded,
                 activeIcon: Icons.person_rounded,
                 label: 'Profil',
+                badgeCount: profileBadgeCount,
               ),
             ),
           ],

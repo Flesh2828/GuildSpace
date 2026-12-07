@@ -22,6 +22,7 @@ class ProfileTab extends StatelessWidget {
 
   Future<void> _showEditProfileSheet(BuildContext context, UserModel user) async {
     final nameCtrl = TextEditingController(text: user.name);
+    final phoneCtrl = TextEditingController(text: user.phone ?? '');
     Uint8List? pickedBytes;
     String? pickedFileName;
     bool resetToGoogle = false;
@@ -269,6 +270,25 @@ class ProfileTab extends StatelessWidget {
                   ),
                   const SizedBox(height: 8),
 
+                  TextField(
+                    controller: phoneCtrl,
+                    enabled: !isSaving,
+                    maxLength: 20,
+                    keyboardType: TextInputType.phone,
+                    style: const TextStyle(color: AppColors.textPrimary),
+                    decoration: const InputDecoration(
+                      labelText: 'Nomor WhatsApp / Telepon',
+                      hintText: 'Contoh: 081234567890',
+                      prefixIcon: Icon(Icons.phone_rounded),
+                    ),
+                    onChanged: (_) {
+                      if (errorMessage != null) {
+                        setModalState(() => errorMessage = null);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 8),
+
                   Container(
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
@@ -351,6 +371,7 @@ class ProfileTab extends StatelessWidget {
                                   try {
                                     await SupabaseService.updateCurrentUserProfile(
                                       fullName: cleanName,
+                                      phone: phoneCtrl.text.trim(),
                                       avatarBytes: pickedBytes,
                                       avatarFileName: pickedFileName,
                                       resetToGoogleAvatar: resetToGoogle,
@@ -684,15 +705,29 @@ class ProfileTab extends StatelessWidget {
                       ),
                     ),
                   if (user.isAdmin) ...[
-                    _buildModuleTile(
-                      context,
-                      icon: Icons.verified_user_rounded,
-                      title: 'Verifikasi Akun & KTM/KTD UII',
-                      subtitle: 'Tinjau foto KTM Mahasiswa & KTD Dosen UII',
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                            builder: (_) => const IdentityApprovalsScreen()),
-                      ),
+                    StreamBuilder<int>(
+                      stream: SupabaseService.pendingVerificationCountStream,
+                      initialData: SupabaseService.pendingVerificationCount,
+                      builder: (context, snapshot) {
+                        final pendingCount = snapshot.data ?? 0;
+                        return _buildModuleTile(
+                          context,
+                          icon: Icons.verified_user_rounded,
+                          title: 'Verifikasi Akun & KTM/KTD UII',
+                          subtitle:
+                              'Tinjau foto KTM Mahasiswa & KTD Dosen UII',
+                          badgeCount: pendingCount,
+                          onTap: () async {
+                            await Navigator.of(context).push(
+                              MaterialPageRoute(
+                                  builder: (_) =>
+                                      const IdentityApprovalsScreen()),
+                            );
+                            await SupabaseService
+                                .refreshPendingVerificationCount();
+                          },
+                        );
+                      },
                     ),
                     _buildModuleTile(
                       context,
@@ -786,6 +821,7 @@ class ProfileTab extends StatelessWidget {
     required String title,
     required String subtitle,
     required VoidCallback onTap,
+    int badgeCount = 0,
   }) {
     return ListTile(
       dense: true,
@@ -810,7 +846,29 @@ class ProfileTab extends StatelessWidget {
         subtitle,
         style: const TextStyle(fontSize: 11, color: AppColors.textMuted),
       ),
-      trailing: const Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (badgeCount > 0)
+            Container(
+              margin: const EdgeInsets.only(right: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: AppColors.statusRejected,
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                badgeCount > 99 ? '99+' : '$badgeCount',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          const Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+        ],
+      ),
       onTap: onTap,
     );
   }

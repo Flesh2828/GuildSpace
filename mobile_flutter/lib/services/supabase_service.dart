@@ -65,6 +65,13 @@ class SupabaseService {
 
   static Stream<List<GuildModel>> get guildsStream => _guildsStreamController.stream;
 
+  static int _pendingVerificationCount = 0;
+  static final StreamController<int> _pendingVerificationCountController =
+      StreamController<int>.broadcast();
+  static int get pendingVerificationCount => _pendingVerificationCount;
+  static Stream<int> get pendingVerificationCountStream =>
+      _pendingVerificationCountController.stream;
+
   // ==========================================
   // AUTHENTICATION & PROFILES
   // ==========================================
@@ -100,7 +107,34 @@ class SupabaseService {
     unawaited(getRooms());
     unawaited(getAllReservations());
     unawaited(syncExtrasFromSupabase());
+    if (profile.isAdmin) {
+      unawaited(refreshPendingVerificationCount());
+    } else {
+      _pendingVerificationCount = 0;
+      _pendingVerificationCountController.add(0);
+    }
     return profile;
+  }
+
+  static Future<int> refreshPendingVerificationCount() async {
+    if (!_currentUser.isAdmin) {
+      _pendingVerificationCount = 0;
+      _pendingVerificationCountController.add(0);
+      return 0;
+    }
+    try {
+      final rows = await client
+          .from('profiles')
+          .select('id')
+          .neq('role', 'admin')
+          .eq('verification_status', 'PENDING');
+      final count = (rows as List).length;
+      _pendingVerificationCount = count;
+      _pendingVerificationCountController.add(count);
+      return count;
+    } catch (_) {
+      return _pendingVerificationCount;
+    }
   }
 
   static Future<void> signOut() async {
@@ -248,7 +282,7 @@ class SupabaseService {
       client
           .channel('public:profiles')
           .onPostgresChanges(
-            event: PostgresChangeEvent.update,
+            event: PostgresChangeEvent.all,
             schema: 'public',
             table: 'profiles',
             callback: (payload) {
@@ -261,6 +295,9 @@ class SupabaseService {
                     _userStreamController.add(_currentUser);
                   }
                 }());
+              }
+              if (_currentUser.isAdmin) {
+                unawaited(refreshPendingVerificationCount());
               }
             },
           )
@@ -1651,10 +1688,11 @@ class SupabaseService {
     return '$publicUrl?t=$ts';
   }
 
-  /// Perbarui nama tampilan (`full_name`) dan/atau foto profil (`avatar_url`) di public.profiles.
+  /// Perbarui nama tampilan (`full_name`), nomor kontak (`phone`), dan/atau foto profil (`avatar_url`) di public.profiles.
   /// Kolom `role` tidak pernah disentuh (dilindungi RLS & trigger).
   static Future<UserModel> updateCurrentUserProfile({
     required String fullName,
+    String? phone,
     Uint8List? avatarBytes,
     String? avatarFileName,
     bool resetToGoogleAvatar = false,
@@ -1665,6 +1703,10 @@ class SupabaseService {
     }
     if (cleanName.length > 100) {
       throw Exception('Nama tampilan maksimal 100 karakter.');
+    }
+    final cleanPhone = (phone ?? '').trim();
+    if (cleanPhone.length > 20) {
+      throw Exception('Nomor WhatsApp / Telepon maksimal 20 karakter.');
     }
 
     final sbUser = client.auth.currentUser;
@@ -1688,6 +1730,7 @@ class SupabaseService {
         .from('profiles')
         .update({
           'full_name': cleanName,
+          'phone': cleanPhone.isEmpty ? null : cleanPhone,
           'avatar_url': nextAvatarUrl,
         })
         .eq('id', sbUser.id);
@@ -1696,6 +1739,8 @@ class SupabaseService {
     _currentUser = refreshed ??
         _currentUser.copyWith(
           name: cleanName,
+          phone: cleanPhone.isEmpty ? null : cleanPhone,
+          clearPhone: cleanPhone.isEmpty,
           avatarUrl: nextAvatarUrl,
           clearAvatar: nextAvatarUrl == null,
         );
@@ -1833,9 +1878,14 @@ class SupabaseService {
         .neq('role', 'admin')
         .order('verification_submitted_at', ascending: false);
 
-    return (rows as List)
+    final list = (rows as List)
         .map((r) => UserModel.fromJson(Map<String, dynamic>.from(r)))
         .toList();
+    final pendingCount =
+        list.where((u) => u.verificationStatus == 'PENDING').length;
+    _pendingVerificationCount = pendingCount;
+    _pendingVerificationCountController.add(pendingCount);
+    return list;
   }
 
   /// Admin menyetujui atau menolak pengajuan verifikasi identitas UII
@@ -1858,6 +1908,7 @@ class SupabaseService {
             (rejectionReason ?? '').trim().isEmpty ? null : rejectionReason!.trim(),
       },
     );
+    await refreshPendingVerificationCount();
   }
 
   static Future<String?> uploadBookingDocument({
