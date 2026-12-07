@@ -14,6 +14,17 @@ import {
   BookOpen,
 } from 'lucide-react';
 
+const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
+
+function getWibDateString(daysOffset = 0): string {
+  const wib = new Date(Date.now() + WIB_OFFSET_MS);
+  wib.setUTCDate(wib.getUTCDate() + daysOffset);
+  const yyyy = wib.getUTCFullYear();
+  const mm = String(wib.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(wib.getUTCDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
 export const AcademicSyncView = () => {
   const {
     rooms,
@@ -27,19 +38,18 @@ export const AcademicSyncView = () => {
 
   const [isSyncing, setIsSyncing] = useState(false);
   const [csvInput, setCsvInput] = useState(() => {
-    const tmr = new Date();
-    tmr.setDate(tmr.getDate() + 1);
-    const dStr = tmr.toISOString().split('T')[0];
+    const dStr = getWibDateString(1);
     return `roomId,date,startHour,endHour,courseCode,courseName,lecturer\nroom-smart-class,${dStr},08:00,10:00,IF210,Basis Data Lanjut,Dr. Maya Anggraini\nroom-lab-ai,${dStr},13:30,15:30,IF312,Komputasi Awan,Sarah Wijaya`;
   });
 
   // Manual block state
   const [manualRoomId, setManualRoomId] = useState(rooms[0]?.id || 'room-smart-class');
-  const [manualDate, setManualDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [manualDate, setManualDate] = useState(() => getWibDateString(0));
   const [manualStart, setManualStart] = useState('08:00');
   const [manualEnd, setManualEnd] = useState('10:00');
   const [manualCourseCode, setManualCourseCode] = useState('IF202');
-  const [manualReason, setManualReason] = useState('Kuliah Reguler / Blokir Perawatan Sarpras');
+  const [manualReason, setManualReason] = useState('Kuliah Reguler / Blokir Sarpras');
+  const [manualError, setManualError] = useState<string | null>(null);
 
   const handleSiakadSync = async () => {
     setIsSyncing(true);
@@ -60,18 +70,34 @@ export const AcademicSyncView = () => {
     }
   };
 
-  const handleManualAdd = (e: React.FormEvent) => {
+  const handleManualAdd = async (e: React.FormEvent) => {
     e.preventDefault();
-    addUnavailability({
-      roomId: manualRoomId,
-      startTime: new Date(`${manualDate}T${manualStart}:00`).toISOString(),
-      endTime: new Date(`${manualDate}T${manualEnd}:00`).toISOString(),
-      reason: manualReason.trim() || 'Jadwal Sarpras / Kuliah Reguler',
-      source: 'SARPRAS_MANUAL',
-      courseCode: manualCourseCode.trim() || undefined,
-      semester: 'Ganjil 2026/2027',
-      syncedAt: new Date().toISOString(),
-    });
+    setManualError(null);
+    const startDt = new Date(`${manualDate}T${manualStart}:00+07:00`);
+    const endDt = new Date(`${manualDate}T${manualEnd}:00+07:00`);
+    if (Number.isNaN(startDt.getTime()) || Number.isNaN(endDt.getTime())) {
+      setManualError('Tanggal atau jam mulai/selesai tidak valid.');
+      return;
+    }
+    if (endDt.getTime() <= startDt.getTime()) {
+      setManualError('Jam selesai harus lebih besar dari jam mulai.');
+      return;
+    }
+    setIsSyncing(true);
+    try {
+      await addUnavailability({
+        roomId: manualRoomId,
+        startTime: startDt.toISOString(),
+        endTime: endDt.toISOString(),
+        reason: manualReason.trim() || 'Jadwal Sarpras / Kuliah Reguler',
+        source: 'SARPRAS_MANUAL',
+        courseCode: manualCourseCode.trim() || undefined,
+        semester: 'Ganjil 2026/2027',
+        syncedAt: new Date().toISOString(),
+      });
+    } finally {
+      setIsSyncing(false);
+    }
   };
 
   // Detect any PENDING community reservations that clash with synced academic blocks
@@ -235,7 +261,15 @@ export const AcademicSyncView = () => {
             />
           </div>
 
-          <button type="submit" className="px-4 py-2 rounded-xl btn-teal text-xs font-bold">
+          {manualError && (
+            <p className="text-[11px] font-bold text-rose-600">{manualError}</p>
+          )}
+
+          <button
+            type="submit"
+            disabled={isSyncing}
+            className="px-4 py-2 rounded-xl btn-teal text-xs font-bold disabled:opacity-60"
+          >
             Kunci Slot Ruangan
           </button>
         </form>

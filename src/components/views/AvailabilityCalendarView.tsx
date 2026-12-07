@@ -14,7 +14,19 @@ import {
   ChevronRight,
   ArrowRight,
   Plus,
+  BookOpen,
 } from 'lucide-react';
+
+const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
+
+function getWibDateString(daysOffset = 0): string {
+  const wib = new Date(Date.now() + WIB_OFFSET_MS);
+  wib.setUTCDate(wib.getUTCDate() + daysOffset);
+  const yyyy = wib.getUTCFullYear();
+  const mm = String(wib.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(wib.getUTCDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
 
 export const AvailabilityCalendarView = () => {
   const {
@@ -31,9 +43,7 @@ export const AvailabilityCalendarView = () => {
     selectedRoomForBooking?.id || rooms[0]?.id || ''
   );
 
-  const [selectedDate, setSelectedDate] = useState<string>(
-    new Date().toISOString().split('T')[0]
-  );
+  const [selectedDate, setSelectedDate] = useState<string>(() => getWibDateString(0));
 
   const activeRoom = useMemo(() => {
     return rooms.find((r) => r.id === selectedRoomId) || rooms[0];
@@ -53,20 +63,25 @@ export const AvailabilityCalendarView = () => {
   ];
 
   const shiftDate = (days: number) => {
-    const current = new Date(selectedDate);
-    current.setDate(current.getDate() + days);
-    setSelectedDate(current.toISOString().split('T')[0]);
+    const current = new Date(`${selectedDate}T12:00:00+07:00`);
+    current.setUTCDate(current.getUTCDate() + days);
+    const yyyy = current.getUTCFullYear();
+    const mm = String(current.getUTCMonth() + 1).padStart(2, '0');
+    const dd = String(current.getUTCDate()).padStart(2, '0');
+    setSelectedDate(`${yyyy}-${mm}-${dd}`);
   };
 
   // 3-Day Quick Strip (DESIGN.md Section 5.4)
   const quickDates = useMemo(() => {
-    const today = new Date();
     return [0, 1, 2].map((offset) => {
-      const d = new Date(today);
-      d.setDate(today.getDate() + offset);
-      const iso = d.toISOString().split('T')[0];
+      const iso = getWibDateString(offset);
+      const d = new Date(`${iso}T12:00:00+07:00`);
       const label = offset === 0 ? 'Hari Ini' : offset === 1 ? 'Besok' : 'Lusa';
-      const shortDate = d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' });
+      const shortDate = d.toLocaleDateString('id-ID', {
+        day: 'numeric',
+        month: 'short',
+        timeZone: 'Asia/Jakarta',
+      });
       return { iso, label, shortDate };
     });
   }, []);
@@ -88,27 +103,17 @@ export const AvailabilityCalendarView = () => {
       return { status: 'UNAVAILABLE' as const, label: 'Di Luar Jam Operasional' };
     }
 
-    const slotStart = new Date(
-      `${selectedDate}T${String(startHour).padStart(2, '0')}:00:00.000Z`
+    const wibSlotStart = new Date(
+      `${selectedDate}T${String(startHour).padStart(2, '0')}:00:00+07:00`
     ).getTime();
-    const slotEnd = new Date(
-      `${selectedDate}T${String(startHour + 1).padStart(2, '0')}:00:00.000Z`
+    const wibSlotEnd = new Date(
+      `${selectedDate}T${String(startHour + 1).padStart(2, '0')}:00:00+07:00`
     ).getTime();
 
-    // Check local & UTC matching so seed bookings & new bookings both align cleanly
     const matchesInterval = (rStartIso: string, rEndIso: string) => {
       const bStart = new Date(rStartIso).getTime();
       const bEnd = new Date(rEndIso).getTime();
-      const localSlotStart = new Date(
-        `${selectedDate}T${String(startHour).padStart(2, '0')}:00:00`
-      ).getTime();
-      const localSlotEnd = new Date(
-        `${selectedDate}T${String(startHour + 1).padStart(2, '0')}:00:00`
-      ).getTime();
-      return (
-        (slotStart < bEnd && slotEnd > bStart) ||
-        (localSlotStart < bEnd && localSlotEnd > bStart)
-      );
+      return wibSlotStart < bEnd && wibSlotEnd > bStart;
     };
 
     const academicBlock = unavailabilities.find(
@@ -117,8 +122,8 @@ export const AvailabilityCalendarView = () => {
 
     if (academicBlock) {
       return {
-        status: 'MAINTENANCE' as const,
-        label: `🔒 SIAKAD/Sarpras: ${academicBlock.reason}`,
+        status: 'ACADEMIC_LOCKED' as const,
+        block: academicBlock,
       };
     }
 
@@ -149,11 +154,12 @@ export const AvailabilityCalendarView = () => {
 
   const formattedDateHeader = useMemo(() => {
     try {
-      return new Date(selectedDate).toLocaleDateString('id-ID', {
+      return new Date(`${selectedDate}T12:00:00+07:00`).toLocaleDateString('id-ID', {
         weekday: 'long',
         day: 'numeric',
         month: 'long',
         year: 'numeric',
+        timeZone: 'Asia/Jakarta',
       });
     } catch {
       return selectedDate;
@@ -198,6 +204,10 @@ export const AvailabilityCalendarView = () => {
           <span className="inline-flex items-center gap-1.5 text-amber-900">
             <Hourglass className="w-3.5 h-3.5 text-amber-600" />
             Pending
+          </span>
+          <span className="inline-flex items-center gap-1.5 text-sky-800">
+            <BookOpen className="w-3.5 h-3.5 text-sky-600" />
+            Kuliah / SIAKAD
           </span>
           <span className="inline-flex items-center gap-1.5 text-slate-700">
             <Wrench className="w-3.5 h-3.5 text-slate-500" />
@@ -398,6 +408,42 @@ export const AvailabilityCalendarView = () => {
                   </div>
                   <div className="text-[10px] font-bold text-amber-900">
                     Sedang Ditinjau Admin
+                  </div>
+                </div>
+              );
+            }
+
+            // ACADEMIC_LOCKED (Sky/Indigo, 6px left strip — SIAKAD Kuliah Reguler / Blokir Sarpras)
+            if (detail.status === 'ACADEMIC_LOCKED' && detail.block) {
+              const isSiakad = detail.block.source === 'ACADEMIC_SYNC';
+              return (
+                <div
+                  key={slot.label}
+                  className="p-4 rounded-2xl bg-sky-50/85 backdrop-blur-md border border-sky-300 border-l-[6px] border-l-sky-600 shadow-sm flex flex-col justify-between space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-mono text-xs font-extrabold text-sky-950 tabular-nums">
+                      {slot.label}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-sky-600 text-white inline-flex items-center gap-1">
+                      <BookOpen className="w-2.5 h-2.5" />
+                      {isSiakad ? 'Kuliah SIAKAD' : 'Blokir Sarpras'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="font-mono text-[10px] font-bold text-sky-700">
+                      {detail.block.courseCode || (isSiakad ? 'SIAKAD' : 'SARPRAS')}
+                    </span>
+                    <h5 className="text-xs font-extrabold text-slate-900 line-clamp-2 mt-0.5">
+                      {detail.block.reason}
+                    </h5>
+                    <p className="text-[11px] text-slate-600 line-clamp-1 mt-0.5">
+                      {detail.block.lecturer || 'Bagian Sarpras Kampus'}
+                    </p>
+                  </div>
+                  <div className="text-[10px] font-bold text-sky-800 inline-flex items-center gap-1">
+                    <Lock className="w-2.5 h-2.5" />
+                    Terkunci (Anti-Bentrok)
                   </div>
                 </div>
               );

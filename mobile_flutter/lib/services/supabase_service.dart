@@ -965,14 +965,41 @@ class SupabaseService {
   // 4. SINKRONISASI JADWAL AKADEMIK / SARPRAS
   // ==========================================
 
-  static int syncAcademicSchedulesFromSiakad() {
+  static Future<int> syncAcademicSchedulesFromSiakad() async {
     final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
     final incoming = [
       AcademicScheduleBlock(
-        id: 'acad-sync-tmr-1',
+        id: 'acad-sync-1',
         roomId: 'room-smart-class',
-        startTime: DateTime(now.year, now.month, now.day + 1, 10, 0),
-        endTime: DateTime(now.year, now.month, now.day + 1, 12, 0),
+        startTime: today.add(const Duration(hours: 8)),
+        endTime: today.add(const Duration(hours: 10, minutes: 30)),
+        reason: 'Kuliah Reguler: IF201 - Fundamen Sains Data (Kelas A)',
+        source: 'ACADEMIC_SYNC',
+        courseCode: 'IF201',
+        courseName: 'Fundamen Sains Data',
+        lecturer: 'Dr. Maya Anggraini, S.T., M.T.',
+        semester: 'Ganjil 2026/2027',
+        syncedAt: now,
+      ),
+      AcademicScheduleBlock(
+        id: 'acad-sync-2',
+        roomId: 'room-lab-ai',
+        startTime: today.add(const Duration(hours: 13)),
+        endTime: today.add(const Duration(hours: 15, minutes: 30)),
+        reason: 'Praktikum Reguler: IF304 - Pembelajaran Mesin Terapan',
+        source: 'ACADEMIC_SYNC',
+        courseCode: 'IF304',
+        courseName: 'Pembelajaran Mesin Terapan',
+        lecturer: 'Dr. Xiao Xiu, M.Kom',
+        semester: 'Ganjil 2026/2027',
+        syncedAt: now,
+      ),
+      AcademicScheduleBlock(
+        id: 'acad-sync-3',
+        roomId: 'room-smart-class',
+        startTime: today.add(const Duration(days: 1, hours: 10)),
+        endTime: today.add(const Duration(days: 1, hours: 12)),
         reason: 'Kuliah Reguler: IF205 - Rekayasa Perangkat Lunak',
         source: 'ACADEMIC_SYNC',
         courseCode: 'IF205',
@@ -982,10 +1009,10 @@ class SupabaseService {
         syncedAt: now,
       ),
       AcademicScheduleBlock(
-        id: 'acad-sync-tmr-2',
+        id: 'acad-sync-4',
         roomId: 'room-auditorium',
-        startTime: DateTime(now.year, now.month, now.day + 2, 9, 0),
-        endTime: DateTime(now.year, now.month, now.day + 2, 11, 30),
+        startTime: today.add(const Duration(days: 2, hours: 9)),
+        endTime: today.add(const Duration(days: 2, hours: 11, minutes: 30)),
         reason: 'Kuliah Umum Wajib Fakultas & Pengarahan Akademik',
         source: 'ACADEMIC_SYNC',
         courseCode: 'UNV100',
@@ -1005,7 +1032,7 @@ class SupabaseService {
     _cachedAcademicBlocks = map.values.toList()
       ..sort((a, b) => a.startTime.compareTo(b.startTime));
 
-    unawaited(_upsertAcademicBlocksRemote(incoming));
+    await _upsertAcademicBlocksRemote(incoming);
 
     unawaited(dispatchExternalNotification(
       eventType: 'ACADEMIC_SYNC',
@@ -1014,6 +1041,112 @@ class SupabaseService {
           '${_cachedAcademicBlocks.length} slot kuliah reguler kini aktif mengunci ruangan dari bentrok.',
     ));
     return incoming.length;
+  }
+
+  static Future<int> importAcademicSchedulesCsv(String csvText) async {
+    final trimmed = csvText.trim();
+    if (trimmed.isEmpty) {
+      throw const FormatException('Payload CSV jadwal akademik kosong.');
+    }
+
+    final rows = trimmed
+        .split(RegExp(r'\r?\n'))
+        .map((l) => l.trim())
+        .where((l) => l.isNotEmpty && !l.toLowerCase().startsWith('roomid,'))
+        .toList();
+
+    if (rows.isEmpty) {
+      throw const FormatException('Tidak ada baris data jadwal pada CSV.');
+    }
+
+    final now = DateTime.now();
+    final baseTs = now.millisecondsSinceEpoch;
+    final parsed = <AcademicScheduleBlock>[];
+
+    for (var idx = 0; idx < rows.length; idx++) {
+      final cols = rows[idx].split(',').map((c) => c.trim()).toList();
+      if (cols.length < 4) {
+        throw FormatException(
+          'Baris ${idx + 1} tidak lengkap. Format: roomId,YYYY-MM-DD,HH:mm,HH:mm,kodeMK,namaMK,dosen',
+        );
+      }
+
+      final roomId = cols[0].isNotEmpty ? cols[0] : 'room-smart-class';
+      final dateParts = cols[1].split('-');
+      final startParts = cols[2].split(':');
+      final endParts = cols[3].split(':');
+
+      if (dateParts.length != 3 ||
+          startParts.length < 2 ||
+          endParts.length < 2) {
+        throw FormatException(
+          'Format tanggal/jam pada baris ${idx + 1} tidak valid.',
+        );
+      }
+
+      final year = int.tryParse(dateParts[0]);
+      final month = int.tryParse(dateParts[1]);
+      final day = int.tryParse(dateParts[2]);
+      final sh = int.tryParse(startParts[0]);
+      final sm = int.tryParse(startParts[1]);
+      final eh = int.tryParse(endParts[0]);
+      final em = int.tryParse(endParts[1]);
+
+      if (year == null ||
+          month == null ||
+          day == null ||
+          sh == null ||
+          sm == null ||
+          eh == null ||
+          em == null) {
+        throw FormatException(
+          'Angka tanggal/jam pada baris ${idx + 1} tidak valid.',
+        );
+      }
+
+      final startDt = DateTime(year, month, day, sh, sm);
+      final endDt = DateTime(year, month, day, eh, em);
+      if (!endDt.isAfter(startDt)) {
+        throw FormatException(
+          'Jam selesai harus lebih besar dari jam mulai pada baris ${idx + 1}.',
+        );
+      }
+
+      final courseCode =
+          cols.length > 4 && cols[4].isNotEmpty ? cols[4] : 'MK-SYNC';
+      final courseName =
+          cols.length > 5 && cols[5].isNotEmpty ? cols[5] : 'Perkuliahan Reguler';
+      final lecturer =
+          cols.length > 6 && cols[6].isNotEmpty ? cols[6] : 'Tim Pengajar Fakultas';
+
+      parsed.add(
+        AcademicScheduleBlock(
+          id: 'acad-csv-$baseTs-$idx',
+          roomId: roomId,
+          startTime: startDt,
+          endTime: endDt,
+          reason: 'Kuliah Reguler: $courseCode - $courseName',
+          source: 'ACADEMIC_SYNC',
+          courseCode: courseCode,
+          courseName: courseName,
+          lecturer: lecturer,
+          semester: 'Ganjil 2026/2027',
+          syncedAt: now,
+        ),
+      );
+    }
+
+    final map = <String, AcademicScheduleBlock>{
+      for (final b in _cachedAcademicBlocks) b.id: b,
+    };
+    for (final b in parsed) {
+      map[b.id] = b;
+    }
+    _cachedAcademicBlocks = map.values.toList()
+      ..sort((a, b) => a.startTime.compareTo(b.startTime));
+
+    await _upsertAcademicBlocksRemote(parsed);
+    return parsed.length;
   }
 
   static Future<void> _upsertAcademicBlocksRemote(
@@ -1025,33 +1158,33 @@ class SupabaseService {
                 .map((b) => {
                       'id': b.id,
                       'room_id': b.roomId,
-                      'start_time': b.startTime.toIso8601String(),
-                      'end_time': b.endTime.toIso8601String(),
+                      'start_time': b.startTime.toUtc().toIso8601String(),
+                      'end_time': b.endTime.toUtc().toIso8601String(),
                       'reason': b.reason,
                       'source': b.source,
                       'course_code': b.courseCode,
                       'course_name': b.courseName,
                       'lecturer': b.lecturer,
                       'semester': b.semester,
-                      'synced_at': b.syncedAt.toIso8601String(),
+                      'synced_at': b.syncedAt.toUtc().toIso8601String(),
                     })
                 .toList(),
+            onConflict: 'id',
           );
     } catch (_) {}
   }
 
-  static void addAcademicBlock(AcademicScheduleBlock block) {
-    _cachedAcademicBlocks = [block, ..._cachedAcademicBlocks];
-    unawaited(_upsertAcademicBlocksRemote([block]));
+  static Future<void> addAcademicBlock(AcademicScheduleBlock block) async {
+    _cachedAcademicBlocks = [block, ..._cachedAcademicBlocks]
+      ..sort((a, b) => a.startTime.compareTo(b.startTime));
+    await _upsertAcademicBlocksRemote([block]);
   }
 
-  static void removeAcademicBlock(String id) {
+  static Future<void> removeAcademicBlock(String id) async {
     _cachedAcademicBlocks = _cachedAcademicBlocks.where((b) => b.id != id).toList();
-    unawaited(() async {
-      try {
-        await client.from('academic_schedules').delete().eq('id', id);
-      } catch (_) {}
-    }());
+    try {
+      await client.from('academic_schedules').delete().eq('id', id);
+    } catch (_) {}
   }
 
   /// Tarik data sinkronisasi tambahan (Guilds, Bot Integrations, Logs, SIAKAD) dari Supabase
@@ -1094,27 +1227,28 @@ class SupabaseService {
           .from('academic_schedules')
           .select()
           .order('start_time', ascending: true);
-      if (acadRows.isNotEmpty) {
-        _cachedAcademicBlocks = acadRows.map((r) {
-          final m = Map<String, dynamic>.from(r);
-          return AcademicScheduleBlock(
-            id: m['id']?.toString() ?? '',
-            roomId: m['room_id']?.toString() ?? '',
-            startTime: DateTime.tryParse(m['start_time']?.toString() ?? '') ??
-                DateTime.now(),
-            endTime: DateTime.tryParse(m['end_time']?.toString() ?? '') ??
-                DateTime.now().add(const Duration(hours: 2)),
-            reason: m['reason']?.toString() ?? '',
-            source: m['source']?.toString() ?? 'ACADEMIC_SYNC',
-            courseCode: m['course_code']?.toString(),
-            courseName: m['course_name']?.toString(),
-            lecturer: m['lecturer']?.toString(),
-            semester: m['semester']?.toString(),
-            syncedAt: DateTime.tryParse(m['synced_at']?.toString() ?? '') ??
-                DateTime.now(),
-          );
-        }).toList();
-      }
+      _cachedAcademicBlocks = acadRows.map((r) {
+        final m = Map<String, dynamic>.from(r);
+        return AcademicScheduleBlock(
+          id: m['id']?.toString() ?? '',
+          roomId: m['room_id']?.toString() ?? '',
+          startTime:
+              DateTime.tryParse(m['start_time']?.toString() ?? '')?.toLocal() ??
+                  DateTime.now(),
+          endTime:
+              DateTime.tryParse(m['end_time']?.toString() ?? '')?.toLocal() ??
+                  DateTime.now().add(const Duration(hours: 2)),
+          reason: m['reason']?.toString() ?? '',
+          source: m['source']?.toString() ?? 'ACADEMIC_SYNC',
+          courseCode: m['course_code']?.toString(),
+          courseName: m['course_name']?.toString(),
+          lecturer: m['lecturer']?.toString(),
+          semester: m['semester']?.toString(),
+          syncedAt:
+              DateTime.tryParse(m['synced_at']?.toString() ?? '')?.toLocal() ??
+                  DateTime.now(),
+        );
+      }).toList();
     } catch (_) {}
   }
 

@@ -1,10 +1,26 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
+
+function getWibDateString(daysOffset = 0): string {
+  const wib = new Date(Date.now() + WIB_OFFSET_MS);
+  wib.setUTCDate(wib.getUTCDate() + daysOffset);
+  const yyyy = wib.getUTCFullYear();
+  const mm = String(wib.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(wib.getUTCDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
 function makeIsoOffset(daysOffset: number, hour: number, minute = 0): string {
-  const d = new Date();
-  d.setDate(d.getDate() + daysOffset);
-  d.setHours(hour, minute, 0, 0);
-  return d.toISOString();
+  const dateStr = getWibDateString(daysOffset);
+  const hh = String(hour).padStart(2, '0');
+  const mi = String(minute).padStart(2, '0');
+  return new Date(`${dateStr}T${hh}:${mi}:00+07:00`).toISOString();
+}
+
+function normalizeTimeHHmm(raw: string): string {
+  const [hRaw = '08', mRaw = '00'] = raw.trim().split(':');
+  return `${hRaw.padStart(2, '0')}:${mRaw.padStart(2, '0')}`;
 }
 
 export async function GET() {
@@ -98,13 +114,22 @@ export async function POST(req: NextRequest) {
     const parsed = rows.map((row: string, idx: number) => {
       const cols = row.split(',').map((c: string) => c.trim());
       const [roomId, dateStr, startH, endH, courseCode, courseName, lecturer] = cols;
-      const startIso = new Date(`${dateStr}T${startH}:00`).toISOString();
-      const endIso = new Date(`${dateStr}T${endH}:00`).toISOString();
+      if (!dateStr || !startH || !endH) {
+        throw new Error(`Baris ${idx + 1} tidak lengkap.`);
+      }
+      const startDate = new Date(`${dateStr}T${normalizeTimeHHmm(startH)}:00+07:00`);
+      const endDate = new Date(`${dateStr}T${normalizeTimeHHmm(endH)}:00+07:00`);
+      if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) {
+        throw new Error(`Format tanggal/jam pada baris ${idx + 1} tidak valid.`);
+      }
+      if (endDate.getTime() <= startDate.getTime()) {
+        throw new Error(`Jam selesai harus lebih besar dari jam mulai pada baris ${idx + 1}.`);
+      }
       return {
         id: `acad-csv-${Date.now()}-${idx}`,
         roomId: roomId || 'room-smart-class',
-        startTime: startIso,
-        endTime: endIso,
+        startTime: startDate.toISOString(),
+        endTime: endDate.toISOString(),
         reason: `Kuliah Reguler: ${courseCode || 'MK'} - ${courseName || 'Perkuliahan SIAKAD'}`,
         source: 'ACADEMIC_SYNC',
         courseCode: courseCode || 'MK-SYNC',

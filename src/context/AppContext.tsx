@@ -87,8 +87,8 @@ interface AppContextType {
   unavailabilities: RoomUnavailability[];
   syncAcademicSchedulesFromSiakad: () => Promise<{ success: boolean; count: number; error?: string }>;
   importAcademicSchedulesCsv: (csvText: string) => Promise<{ success: boolean; count: number; error?: string }>;
-  addUnavailability: (block: Omit<RoomUnavailability, 'id' | 'createdAt'>) => void;
-  removeUnavailability: (id: string) => void;
+  addUnavailability: (block: Omit<RoomUnavailability, 'id' | 'createdAt'>) => Promise<void>;
+  removeUnavailability: (id: string) => Promise<void>;
   // 5. WhatsApp & Discord Bot Integrations
   integrations: IntegrationWebhookConfig[];
   externalLogs: ExternalNotificationLog[];
@@ -503,7 +503,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
         }
       }
 
-      if (!acadRes.error && acadRes.data && acadRes.data.length > 0) {
+      if (!acadRes.error && Array.isArray(acadRes.data)) {
         const mappedBlocks: RoomUnavailability[] = acadRes.data.map((r: Record<string, unknown>) => ({
           id: String(r.id),
           roomId: String(r.room_id),
@@ -1444,24 +1444,37 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   };
 
   // Academic / Sarpras Sync Actions
-  const upsertAcademicBlocksToSupabase = (blocks: RoomUnavailability[]) => {
-    if (blocks.length === 0) return;
-    void supabase.from('academic_schedules').upsert(
-      blocks.map((b) => ({
-        id: b.id,
-        room_id: b.roomId,
-        start_time: b.startTime,
-        end_time: b.endTime,
-        reason: b.reason,
-        source: b.source,
-        course_code: b.courseCode || null,
-        course_name: b.courseName || null,
-        lecturer: b.lecturer || null,
-        semester: b.semester || null,
-        synced_at: b.syncedAt || null,
-        created_at: b.createdAt,
-      }))
-    );
+  const upsertAcademicBlocksToSupabase = async (
+    blocks: RoomUnavailability[]
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (blocks.length === 0) return { ok: true };
+    try {
+      const { error } = await supabase.from('academic_schedules').upsert(
+        blocks.map((b) => ({
+          id: b.id,
+          room_id: b.roomId,
+          start_time: b.startTime,
+          end_time: b.endTime,
+          reason: b.reason,
+          source: b.source,
+          course_code: b.courseCode || null,
+          course_name: b.courseName || null,
+          lecturer: b.lecturer || null,
+          semester: b.semester || null,
+          synced_at: b.syncedAt || null,
+          created_at: b.createdAt,
+        })),
+        { onConflict: 'id' }
+      );
+      if (error) {
+        console.error('Supabase academic_schedules upsert error:', error.message);
+        return { ok: false, error: error.message };
+      }
+      return { ok: true };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal menghubungi Supabase.';
+      return { ok: false, error: msg };
+    }
   };
 
   const syncAcademicSchedulesFromSiakad = async () => {
@@ -1469,11 +1482,18 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       const res = await fetch('/api/academic-sync');
       const data = await res.json();
       if (res.ok && Array.isArray(data.schedules)) {
+        const remoteRes = await upsertAcademicBlocksToSupabase(data.schedules);
         StorageService.syncAcademicSchedules(data.schedules);
-        upsertAcademicBlocksToSupabase(data.schedules);
         refreshData();
+        if (!remoteRes.ok) {
+          addToast(
+            `Jadwal SIAKAD tersimpan lokal, tetapi gagal sinkron ke Supabase: ${remoteRes.error}`,
+            'error'
+          );
+          return { success: false, count: data.schedules.length, error: remoteRes.error };
+        }
         addToast(
-          `Sinkronisasi SIAKAD/Sarpras berhasil: ${data.schedules.length} jadwal kuliah reguler aktif memblokir ruang.`,
+          `Sinkronisasi SIAKAD/Sarpras berhasil & tersimpan ke cloud: ${data.schedules.length} jadwal kuliah reguler aktif memblokir ruang.`,
           'success'
         );
         void dispatchExternalNotification(
@@ -1498,10 +1518,17 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       });
       const data = await res.json();
       if (res.ok && data.success && Array.isArray(data.schedules)) {
+        const remoteRes = await upsertAcademicBlocksToSupabase(data.schedules);
         StorageService.syncAcademicSchedules(data.schedules);
-        upsertAcademicBlocksToSupabase(data.schedules);
         refreshData();
-        addToast(`Berhasil mengimpor ${data.schedules.length} slot jadwal kuliah CSV.`, 'success');
+        if (!remoteRes.ok) {
+          addToast(
+            `CSV terimpor lokal, tetapi gagal sinkron ke Supabase: ${remoteRes.error}`,
+            'error'
+          );
+          return { success: false, count: data.schedules.length, error: remoteRes.error };
+        }
+        addToast(`Berhasil mengimpor & menyimpan ${data.schedules.length} slot jadwal kuliah CSV.`, 'success');
         return { success: true, count: data.schedules.length };
       }
       const errMsg = data.error || 'Format CSV tidak valid.';
@@ -1514,20 +1541,31 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     }
   };
 
-  const addUnavailability = (block: Omit<RoomUnavailability, 'id' | 'createdAt'>) => {
+  const addUnavailability = async (block: Omit<RoomUnavailability, 'id' | 'createdAt'>) => {
     const created = StorageService.addUnavailability(block);
-    if (created) {
-      upsertAcademicBlocksToSupabase([created]);
-    }
     refreshData();
-    addToast('Blok jadwal Sarpras/Kuliah berhasil ditambahkan.', 'success');
+    if (created) {
+      const remoteRes = await upsertAcademicBlocksToSupabase([created]);
+      if (!remoteRes.ok) {
+        addToast(
+          `Blok jadwal tersimpan lokal, tetapi gagal sinkron ke cloud: ${remoteRes.error}`,
+          'error'
+        );
+        return;
+      }
+    }
+    addToast('Blok jadwal Sarpras/Kuliah berhasil ditambahkan & disinkronkan.', 'success');
   };
 
-  const removeUnavailability = (id: string) => {
+  const removeUnavailability = async (id: string) => {
     StorageService.removeUnavailability(id);
-    void supabase.from('academic_schedules').delete().eq('id', id);
     refreshData();
-    addToast('Blok jadwal dihapus.', 'info');
+    const { error } = await supabase.from('academic_schedules').delete().eq('id', id);
+    if (error) {
+      addToast(`Gagal menghapus dari cloud Supabase: ${error.message}`, 'error');
+      return;
+    }
+    addToast('Blok jadwal dihapus secara permanen.', 'info');
   };
 
   // Integrations & Report Schedule Actions

@@ -46,6 +46,7 @@ class _AvailabilityCalendarScreenState
     final results = await Future.wait([
       SupabaseService.getRooms(),
       SupabaseService.getAllReservations(),
+      SupabaseService.syncExtrasFromSupabase(),
     ]);
 
     if (mounted) {
@@ -107,9 +108,11 @@ class _AvailabilityCalendarScreenState
 
       // Check overlap with synced academic / Sarpras schedule blocks
       String? academicReason;
+      String? academicSource;
       for (final block in SupabaseService.cachedAcademicBlocks) {
         if (block.roomId == _selectedRoomId && block.overlaps(start, end)) {
           academicReason = block.reason;
+          academicSource = block.source;
           break;
         }
       }
@@ -133,6 +136,7 @@ class _AvailabilityCalendarScreenState
         'end': end,
         'isBooked': bookedRes != null || academicReason != null,
         'academicReason': academicReason,
+        'academicSource': academicSource,
         'reservation': bookedRes,
       });
     }
@@ -406,6 +410,7 @@ class _AvailabilityCalendarScreenState
                   ...timeSlots.map((slot) {
                     final isBooked = slot['isBooked'] as bool;
                     final academicReason = slot['academicReason'] as String?;
+                    final academicSource = slot['academicSource'] as String?;
                     final res = slot['reservation'] as ReservationModel?;
                     final timeRange =
                         '${slot['startHour']} - ${slot['endHour']} WIB';
@@ -471,16 +476,20 @@ class _AvailabilityCalendarScreenState
                                     Expanded(
                                       child: Text(
                                         academicReason != null
-                                            ? 'Kuliah SIAKAD'
+                                            ? (academicSource == 'ACADEMIC_SYNC'
+                                                ? 'Kuliah SIAKAD'
+                                                : 'Blokir Sarpras')
                                             : isBooked
                                                 ? 'Terpakai'
                                                 : 'Tersedia',
                                         style: TextStyle(
                                           fontSize: 12,
                                           fontWeight: FontWeight.bold,
-                                          color: isBooked
-                                              ? AppColors.statusRejected
-                                              : AppColors.statusAvailable,
+                                          color: academicReason != null
+                                              ? AppColors.brandTealDark
+                                              : isBooked
+                                                  ? AppColors.statusRejected
+                                                  : AppColors.statusAvailable,
                                         ),
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,

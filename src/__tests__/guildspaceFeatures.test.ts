@@ -169,4 +169,46 @@ describe('GuildSpace 6 MVP Features Suite', () => {
     const pdfHtml = generateSarprasPdfHtml(rooms, reservations, logs, unavail, 'Admin Sarpras');
     expect(pdfHtml).toContain('Kepala Bagian Sarana');
   });
+
+  it('7. SIAKAD API uses exact WIB (UTC+7) timestamps and syncUnavailabilitiesFromRemote handles empty array', async () => {
+    const { GET, POST } = await import('@/app/api/academic-sync/route');
+    const getRes = await GET();
+    expect(getRes.status).toBe(200);
+    const getBody = await getRes.json();
+    expect(getBody.schedules.map((s: { id: string }) => s.id)).toEqual([
+      'acad-sync-1',
+      'acad-sync-2',
+      'acad-sync-3',
+      'acad-sync-4',
+    ]);
+    // 08:00 WIB = 01:00 UTC
+    const firstStartUtc = new Date(getBody.schedules[0].startTime);
+    expect(firstStartUtc.getUTCHours()).toBe(1);
+    expect(firstStartUtc.getUTCMinutes()).toBe(0);
+
+    // Valid CSV import parses WIB (+07:00)
+    const csvReq = {
+      json: async () => ({
+        csv: 'roomId,date,startHour,endHour,courseCode,courseName,lecturer\nroom-smart-class,2026-12-08,08:00,10:00,IF210,Basis Data,Dr. Maya',
+      }),
+    } as unknown as import('next/server').NextRequest;
+    const csvRes = await POST(csvReq);
+    expect(csvRes.status).toBe(200);
+    const csvBody = await csvRes.json();
+    expect(csvBody.schedules[0].startTime).toBe('2026-12-08T01:00:00.000Z');
+    expect(csvBody.schedules[0].endTime).toBe('2026-12-08T03:00:00.000Z');
+
+    // Invalid time range returns 400
+    const badReq = {
+      json: async () => ({
+        csv: 'room-smart-class,2026-12-08,10:00,08:00,IF210,Basis Data,Dr. Maya',
+      }),
+    } as unknown as import('next/server').NextRequest;
+    const badRes = await POST(badReq);
+    expect(badRes.status).toBe(400);
+
+    // Empty remote sync persists cleanly
+    StorageService.syncUnavailabilitiesFromRemote([]);
+    expect(StorageService.getUnavailabilities()).toEqual([]);
+  });
 });

@@ -843,9 +843,7 @@ export const StorageService = {
   },
 
   syncUnavailabilitiesFromRemote: (blocks: RoomUnavailability[]): void => {
-    if (blocks.length > 0) {
-      safeSet(STORAGE_KEYS.UNAVAILABILITIES, blocks);
-    }
+    safeSet(STORAGE_KEYS.UNAVAILABILITIES, blocks);
   },
 
   // ==========================================
