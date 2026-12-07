@@ -425,6 +425,126 @@ class ProfileTab extends StatelessWidget {
     );
   }
 
+  Future<void> _showEditPhoneDialog(BuildContext context, UserModel user) async {
+    final phoneCtrl = TextEditingController(text: user.phone ?? '');
+    bool isSaving = false;
+    String? errorMsg;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: AppColors.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+            side: const BorderSide(color: AppColors.borderSubtle),
+          ),
+          title: const Text(
+            'Ubah Nomor WhatsApp / Telepon',
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w800,
+              color: AppColors.textPrimary,
+            ),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Nomor kontak ini tersinkronisasi antara Mobile Flutter dan Web.',
+                style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: phoneCtrl,
+                enabled: !isSaving,
+                maxLength: 20,
+                keyboardType: TextInputType.phone,
+                autofocus: true,
+                style: const TextStyle(color: AppColors.textPrimary),
+                decoration: const InputDecoration(
+                  labelText: 'Nomor WhatsApp / Telepon',
+                  hintText: 'Contoh: 081234567890',
+                  prefixIcon: Icon(Icons.phone_rounded),
+                ),
+                onChanged: (_) {
+                  if (errorMsg != null) {
+                    setDialogState(() => errorMsg = null);
+                  }
+                },
+              ),
+              if (errorMsg != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  errorMsg!,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    color: AppColors.statusRejected,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: isSaving ? null : () => Navigator.pop(ctx),
+              child: const Text('Batal'),
+            ),
+            ElevatedButton(
+              onPressed: isSaving
+                  ? null
+                  : () async {
+                      setDialogState(() {
+                        isSaving = true;
+                        errorMsg = null;
+                      });
+                      try {
+                        await SupabaseService.updateCurrentUserProfile(
+                          fullName: user.name,
+                          phone: phoneCtrl.text.trim(),
+                        );
+                        onProfileUpdated?.call();
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                  'Nomor kontak berhasil diperbarui!'),
+                              backgroundColor: AppColors.statusAvailable,
+                            ),
+                          );
+                        }
+                      } catch (e) {
+                        setDialogState(() {
+                          isSaving = false;
+                          errorMsg =
+                              e.toString().replaceFirst('Exception: ', '');
+                        });
+                      }
+                    },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: Colors.white,
+              ),
+              child: isSaving
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Text('Simpan'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _handleLogout(BuildContext context) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -474,7 +594,9 @@ class ProfileTab extends StatelessWidget {
     final email = user.email;
     final role = user.roleLabel;
     final dept = user.department ?? 'Fakultas / Unit Kampus';
-    final phone = user.phone ?? '0812-3456-7890';
+    final phone = (user.phone != null && user.phone!.trim().isNotEmpty)
+        ? user.phone!.trim()
+        : 'Belum diisi';
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -598,7 +720,7 @@ class ProfileTab extends StatelessWidget {
                     onPressed: () => _showEditProfileSheet(context, user),
                     icon: const Icon(Icons.edit_rounded, size: 15),
                     label: const Text(
-                      'Edit Profil & Foto',
+                      'Edit Profil, Foto & Nomor',
                       style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                     ),
                     style: OutlinedButton.styleFrom(
@@ -643,7 +765,47 @@ class ProfileTab extends StatelessWidget {
                   const SizedBox(height: 14),
                   _buildInfoRow(Icons.business_rounded, 'Unit / Fakultas', dept),
                   const Divider(height: 20),
-                  _buildInfoRow(Icons.phone_rounded, 'Nomor Kontak', phone),
+                  _buildInfoRow(
+                    Icons.phone_rounded,
+                    'Nomor Kontak',
+                    phone,
+                    trailing: InkWell(
+                      onTap: () => _showEditPhoneDialog(context, user),
+                      borderRadius: BorderRadius.circular(10),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.brandMint,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: AppColors.brandTeal.withValues(alpha: 0.35),
+                          ),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.edit_rounded,
+                              size: 13,
+                              color: AppColors.brandTealDark,
+                            ),
+                            SizedBox(width: 4),
+                            Text(
+                              'Edit',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.brandTealDark,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
                   const Divider(height: 20),
                   _buildInfoRow(
                     Icons.security_rounded,
@@ -873,9 +1035,14 @@ class ProfileTab extends StatelessWidget {
     );
   }
 
-  Widget _buildInfoRow(IconData icon, String label, String value) {
+  Widget _buildInfoRow(
+    IconData icon,
+    String label,
+    String value, {
+    Widget? trailing,
+  }) {
     return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         Icon(icon, size: 18, color: AppColors.textMuted),
         const SizedBox(width: 12),
@@ -902,6 +1069,10 @@ class ProfileTab extends StatelessWidget {
             ],
           ),
         ),
+        if (trailing != null) ...[
+          const SizedBox(width: 8),
+          trailing,
+        ],
       ],
     );
   }
