@@ -466,7 +466,17 @@ class SupabaseService {
       orElse: () => _cachedRooms.first,
     );
 
-    final newId = 'GS-${(100 + _cachedReservations.length + 1)}';
+    int maxNum = 100;
+    for (final r in _cachedReservations) {
+      final match = RegExp(r'^GS-(\d+)').firstMatch(r.id);
+      if (match != null) {
+        final parsed = int.tryParse(match.group(1) ?? '');
+        if (parsed != null && parsed > maxNum) {
+          maxNum = parsed;
+        }
+      }
+    }
+    final newId = 'GS-${maxNum + 1}';
 
     final isAttachmentHttp = attachmentFileName != null &&
         (attachmentFileName.startsWith('http://') ||
@@ -524,50 +534,61 @@ class SupabaseService {
           '${_currentUser.name} ($organization) mengajukan ${targetRoom.name} untuk "$purpose".',
     );
 
-    // 3. Sync ke Supabase Database secara aman
+    // 3. Sync ke Supabase Database secara aman & cepat (dengan timeout agar tidak pernah hang)
+    final fullPayload = {
+      'id': newId,
+      'user_id': _currentUser.id,
+      'room_id': roomId,
+      'user_name': _currentUser.name,
+      'organization': organization,
+      'start_time': startTime.toUtc().toIso8601String(),
+      'end_time': endTime.toUtc().toIso8601String(),
+      'purpose': purpose,
+      'participant_count': participantCount,
+      'additional_facilities': additionalFacilities,
+      'notes': newReservation.notes,
+      'attachment_url': newReservation.attachmentUrl,
+      'attachment_name': newReservation.attachmentName,
+      'status': 'PENDING',
+      'auto_category': mlPrediction?.naiveBayes.predictedCategory,
+      'is_spam': mlPrediction?.naiveBayes.isSpam ?? false,
+      'no_show_risk_score': mlPrediction?.logisticRegression.noShowProbability,
+      'is_high_risk_noshow': mlPrediction?.logisticRegression.isHighRisk ?? false,
+      'approval_recommendation': mlPrediction?.svm.recommendation,
+      'estimated_occupancy_hours': mlPrediction?.linearRegression.predictedWeeklyOccupancyHours,
+      'estimated_energy_kwh': mlPrediction?.linearRegression.estimatedEnergyKwh,
+      'ml_inferred_at': mlPrediction != null ? DateTime.now().toUtc().toIso8601String() : null,
+    };
+
     try {
-      await client.from('reservations').insert({
-        'id': newId,
-        'user_id': _currentUser.id,
-        'room_id': roomId,
-        'user_name': _currentUser.name,
-        'organization': organization,
-        'start_time': startTime.toUtc().toIso8601String(),
-        'end_time': endTime.toUtc().toIso8601String(),
-        'purpose': purpose,
-        'participant_count': participantCount,
-        'additional_facilities': additionalFacilities,
-        'notes': newReservation.notes,
-        'attachment_url': newReservation.attachmentUrl,
-        'attachment_name': newReservation.attachmentName,
-        'status': 'PENDING',
-        'auto_category': mlPrediction?.naiveBayes.predictedCategory,
-        'is_spam': mlPrediction?.naiveBayes.isSpam ?? false,
-        'no_show_risk_score': mlPrediction?.logisticRegression.noShowProbability,
-        'is_high_risk_noshow': mlPrediction?.logisticRegression.isHighRisk ?? false,
-        'approval_recommendation': mlPrediction?.svm.recommendation,
-        'estimated_occupancy_hours': mlPrediction?.linearRegression.predictedWeeklyOccupancyHours,
-        'estimated_energy_kwh': mlPrediction?.linearRegression.estimatedEnergyKwh,
-        'ml_inferred_at': mlPrediction != null ? DateTime.now().toUtc().toIso8601String() : null,
-      });
-    } catch (_) {
-      try {
-        await client.from('reservations').insert({
-          'id': newId,
-          'user_id': _currentUser.id,
-          'room_id': roomId,
-          'user_name': _currentUser.name,
-          'organization': organization,
-          'start_time': startTime.toUtc().toIso8601String(),
-          'end_time': endTime.toUtc().toIso8601String(),
-          'purpose': purpose,
-          'participant_count': participantCount,
-          'additional_facilities': additionalFacilities,
-          'notes': newReservation.notes,
-          'status': 'PENDING',
-        });
-      } catch (_) {
-        // Local cache tetap aman dan konsisten
+      await client
+          .from('reservations')
+          .upsert(fullPayload, onConflict: 'id')
+          .timeout(const Duration(seconds: 6));
+    } catch (e) {
+      final errLower = e.toString().toLowerCase();
+      final isTimeoutOrNetwork = errLower.contains('timeout') ||
+          errLower.contains('socket') ||
+          errLower.contains('failed host lookup');
+      if (!isTimeoutOrNetwork) {
+        try {
+          await client.from('reservations').upsert({
+            'id': newId,
+            'user_id': _currentUser.id,
+            'room_id': roomId,
+            'user_name': _currentUser.name,
+            'organization': organization,
+            'start_time': startTime.toUtc().toIso8601String(),
+            'end_time': endTime.toUtc().toIso8601String(),
+            'purpose': purpose,
+            'participant_count': participantCount,
+            'additional_facilities': additionalFacilities,
+            'notes': newReservation.notes,
+            'status': 'PENDING',
+          }, onConflict: 'id').timeout(const Duration(seconds: 5));
+        } catch (_) {
+          // Local cache tetap aman dan konsisten
+        }
       }
     }
 
@@ -2311,7 +2332,9 @@ class SupabaseService {
 
     for (final target in uploadTargets) {
       try {
-        await client.storage.from(target.bucket).uploadBinary(
+        await client.storage
+            .from(target.bucket)
+            .uploadBinary(
               target.path,
               bytes,
               fileOptions: FileOptions(
@@ -2319,7 +2342,8 @@ class SupabaseService {
                 contentType: contentType,
                 cacheControl: '3600',
               ),
-            );
+            )
+            .timeout(const Duration(seconds: 8));
         final publicUrl =
             client.storage.from(target.bucket).getPublicUrl(target.path);
         if (publicUrl.isNotEmpty) {
@@ -2328,8 +2352,16 @@ class SupabaseService {
           _attachmentBytesCache[publicUrl] = fileBytes;
           return finalUrl;
         }
-      } catch (_) {
-        // Coba bucket fallback berikutnya
+      } catch (e) {
+        final msg = e.toString().toLowerCase();
+        // Jika timeout atau gangguan jaringan, langsung hentikan agar tidak menunggu 3x lipat
+        if (msg.contains('timeout') ||
+            msg.contains('socket') ||
+            msg.contains('failed host lookup') ||
+            msg.contains('clientexception')) {
+          break;
+        }
+        // Coba bucket fallback berikutnya jika bucket belum tersedia / ditolak policy
       }
     }
 

@@ -99,6 +99,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
 
   bool _isLoadingRooms = true;
   bool _isSubmitting = false;
+  String _submitStatusText = 'Mengirim pengajuan...';
 
   @override
   void initState() {
@@ -314,7 +315,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
     try {
       final result = await FilePicker.platform.pickFiles(
         type: FileType.custom,
-        allowedExtensions: ['pdf', 'doc', 'docx', 'jpg', 'png'],
+        allowedExtensions: ['pdf', 'doc', 'docx', 'jpg', 'jpeg', 'png', 'webp'],
         withData: true,
       );
 
@@ -486,16 +487,23 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
       }
     }
 
-    setState(() => _isSubmitting = true);
+    setState(() {
+      _isSubmitting = true;
+      _submitStatusText = _pickedFile != null
+          ? 'Mengunggah lampiran...'
+          : 'Menyimpan reservasi...';
+    });
 
     try {
-      // 1. Upload dokumen jika ada (baca dari path bila bytes null pada Android file_picker)
+      // 1. Upload dokumen jika ada (dengan batas waktu agar tidak pernah hang)
       String? attachmentUrl;
       if (_pickedFile != null) {
         List<int>? fileBytes = _pickedFile!.bytes;
         if (fileBytes == null && !kIsWeb && _pickedFile!.path != null) {
           try {
-            fileBytes = await File(_pickedFile!.path!).readAsBytes();
+            fileBytes = await File(_pickedFile!.path!)
+                .readAsBytes()
+                .timeout(const Duration(seconds: 5));
           } catch (_) {}
         }
         if (fileBytes != null && fileBytes.isNotEmpty) {
@@ -503,7 +511,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
           attachmentUrl = await SupabaseService.uploadBookingDocument(
             fileName: _pickedFile!.name,
             fileBytes: fileBytes,
-          );
+          ).timeout(const Duration(seconds: 12), onTimeout: () => null);
           if (attachmentUrl != null) {
             SupabaseService.cacheAttachmentBytes(attachmentUrl, fileBytes);
           }
@@ -512,7 +520,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(
                 content: Text(
-                  'Lampiran gagal diunggah ke cloud Storage. Pastikan bucket booking-documents sudah aktif di Supabase.',
+                  'Lampiran tidak sempat terunggah ke cloud (jaringan lambat). Pengajuan tetap dilanjutkan.',
                 ),
                 backgroundColor: AppColors.statusPending,
               ),
@@ -521,7 +529,11 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
         }
       }
 
-      // 2. Buat reservasi
+      if (mounted) {
+        setState(() => _submitStatusText = 'Menyimpan reservasi...');
+      }
+
+      // 2. Buat reservasi (dengan timeout maksimal 12 detik agar selalu responsif)
       final currentRoom = _rooms.where((r) => r.id == _selectedRoomId).firstOrNull ??
           widget.preselectedRoom;
       final roomCap = currentRoom?.capacity ?? 50;
@@ -545,9 +557,10 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
         guildId: widget.guildId,
         linkAgendaId: widget.linkAgendaId,
         mlPrediction: _mlController.prediction,
-      );
+      ).timeout(const Duration(seconds: 12));
 
       if (!mounted) return;
+      setState(() => _isSubmitting = false);
 
       final proofQr = QrGeofenceHelper.generateProofQr(newRes);
 
@@ -1322,13 +1335,27 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                       ),
                     ),
                     child: _isSubmitting
-                        ? const SizedBox(
-                            height: 22,
-                            width: 22,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
+                        ? Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              const SizedBox(
+                                height: 18,
+                                width: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Text(
+                                _submitStatusText,
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ],
                           )
                         : const Row(
                             mainAxisAlignment: MainAxisAlignment.center,
