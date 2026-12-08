@@ -90,12 +90,17 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     });
   }
 
-  void _openBookingForm() {
-    Navigator.of(context).push(
+  Future<void> _openBookingForm() async {
+    final created = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => const BookingFormScreen(),
       ),
     );
+    if (created == true && mounted) {
+      setState(() {
+        _currentIndex = 3;
+      });
+    }
   }
 
   void _openAdminQrScanner() {
