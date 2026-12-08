@@ -17,6 +17,7 @@ import '../integrations_screen.dart';
 import '../academic_sync_screen.dart';
 import '../admin_reports_screen.dart';
 import '../identity_approvals_screen.dart';
+import '../admin_qr_scanner_screen.dart';
 
 class HomeTab extends StatefulWidget {
   final UserModel? userProfile;
@@ -303,6 +304,15 @@ class _HomeTabState extends State<HomeTab> {
     required bool canSyncSiakad,
   }) {
     final items = <Map<String, dynamic>>[
+      if (isAdmin)
+        {
+          'label': 'Scan QR Pemesan',
+          'sub': 'Verifikasi Otomatis',
+          'icon': Icons.qr_code_scanner_rounded,
+          'color': AppColors.brandTeal,
+          'screen': const AdminQrScannerScreen(),
+          'isQrScanner': true,
+        },
       {
         'label': 'Guild Hub',
         'sub': '${SupabaseService.cachedGuilds.length} Komunitas',
@@ -366,6 +376,8 @@ class _HomeTabState extends State<HomeTab> {
                   );
                   if (item['isVerification'] == true) {
                     await SupabaseService.refreshPendingVerificationCount();
+                  } else if (item['isQrScanner'] == true) {
+                    await _fetchDashboardData();
                   }
                 },
                 borderRadius: BorderRadius.circular(18),

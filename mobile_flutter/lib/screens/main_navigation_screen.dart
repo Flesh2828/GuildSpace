@@ -14,6 +14,7 @@ import 'tabs/approvals_tab.dart';
 import 'tabs/profile_tab.dart';
 import 'availability_calendar_screen.dart';
 import 'booking_form_screen.dart';
+import 'admin_qr_scanner_screen.dart';
 
 class MainNavigationScreen extends StatefulWidget {
   const MainNavigationScreen({super.key});
@@ -93,6 +94,14 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => const BookingFormScreen(),
+      ),
+    );
+  }
+
+  void _openAdminQrScanner() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => const AdminQrScannerScreen(),
       ),
     );
   }
@@ -204,10 +213,57 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                 ),
                 const SizedBox(width: 6),
 
-                // Right Actions: + Ajukan Button & Profile Chip
+                // Right Actions: Scan QR (Admin), + Ajukan Button & Profile Chip
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    if (isAdmin) ...[
+                      Container(
+                        height: 28,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0F172A),
+                          borderRadius: BorderRadius.circular(14),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.14),
+                              blurRadius: 4,
+                              offset: const Offset(0, 1.5),
+                            ),
+                          ],
+                        ),
+                        child: Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            onTap: _openAdminQrScanner,
+                            borderRadius: BorderRadius.circular(14),
+                            child: const Padding(
+                              padding: EdgeInsets.symmetric(horizontal: 8),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.qr_code_scanner_rounded,
+                                    size: 13.5,
+                                    color: AppColors.brandEmeraldLight,
+                                  ),
+                                  SizedBox(width: 3),
+                                  Text(
+                                    'Scan QR',
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w800,
+                                      color: Colors.white,
+                                      letterSpacing: 0.2,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 5),
+                    ],
                     // + Ajukan Booking Quick Action Button
                     Container(
                       height: 28,

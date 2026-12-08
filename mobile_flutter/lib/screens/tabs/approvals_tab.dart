@@ -6,6 +6,7 @@ import '../../models/reservation_model.dart';
 import '../../services/supabase_service.dart';
 import '../../widgets/shimmer_loading.dart';
 import '../../widgets/reservation_detail_modal.dart';
+import '../admin_qr_scanner_screen.dart';
 
 class ApprovalsTab extends StatefulWidget {
   const ApprovalsTab({super.key});
@@ -178,6 +179,15 @@ class _ApprovalsTabState extends State<ApprovalsTab> {
     }
   }
 
+  Future<void> _openQrScanner() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const AdminQrScannerScreen()),
+    );
+    if (mounted) {
+      await _fetchPendingReservations();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!SupabaseService.currentUser.isAdmin) {
@@ -218,42 +228,110 @@ class _ApprovalsTabState extends State<ApprovalsTab> {
 
     return Scaffold(
       backgroundColor: AppColors.background,
-      body: _isLoading
-          ? ListView.builder(
-              padding: const EdgeInsets.all(16),
-              itemCount: 3,
-              itemBuilder: (_, __) => const ShimmerReservationCard(),
-            )
-          : _pendingReservations.isEmpty
-              ? const Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(Icons.check_circle_outline_rounded,
-                          size: 56, color: AppColors.statusAvailable),
-                      SizedBox(height: 12),
-                      Text(
-                        'Semua Pengajuan Telah Ditinjau',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                          color: AppColors.textPrimary,
-                        ),
+      body: Column(
+        children: [
+          // Tombol Scan QR Pemesan Permanen untuk Admin
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+            child: InkWell(
+              onTap: _openQrScanner,
+              borderRadius: BorderRadius.circular(18),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                decoration: BoxDecoration(
+                  gradient: AppColors.brandGradient,
+                  borderRadius: BorderRadius.circular(18),
+                  boxShadow: [
+                    BoxShadow(
+                      color: AppColors.brandIndigo.withValues(alpha: 0.22),
+                      blurRadius: 12,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: const Row(
+                  children: [
+                    CircleAvatar(
+                      radius: 20,
+                      backgroundColor: Colors.white24,
+                      child: Icon(
+                        Icons.qr_code_scanner_rounded,
+                        color: Colors.white,
+                        size: 22,
                       ),
-                      SizedBox(height: 4),
-                      Text(
-                        'Tidak ada antrean pending saat ini.',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: AppColors.textSecondary,
-                        ),
+                    ),
+                    SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Scan QR Pemesan',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white,
+                            ),
+                          ),
+                          SizedBox(height: 2),
+                          Text(
+                            'Pindai QR Mahasiswa/Dosen untuk setujui & verifikasi otomatis',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: Colors.white70,
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
-                )
-              : RefreshIndicator(
-                  onRefresh: _fetchPendingReservations,
-                  child: ListView.builder(
+                    ),
+                    Icon(
+                      Icons.arrow_forward_ios_rounded,
+                      color: Colors.white,
+                      size: 16,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: _isLoading
+                ? ListView.builder(
+                    padding: const EdgeInsets.all(16),
+                    itemCount: 3,
+                    itemBuilder: (_, __) => const ShimmerReservationCard(),
+                  )
+                : _pendingReservations.isEmpty
+                    ? const Center(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(Icons.check_circle_outline_rounded,
+                                size: 56, color: AppColors.statusAvailable),
+                            SizedBox(height: 12),
+                            Text(
+                              'Semua Pengajuan Telah Ditinjau',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                                color: AppColors.textPrimary,
+                              ),
+                            ),
+                            SizedBox(height: 4),
+                            Text(
+                              'Tidak ada antrean pending saat ini.',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                    : RefreshIndicator(
+                        onRefresh: _fetchPendingReservations,
+                        child: ListView.builder(
                     padding: const EdgeInsets.fromLTRB(16, 16, 16, 110),
                     itemCount: _pendingReservations.length,
                     itemBuilder: (context, index) {
@@ -478,6 +556,9 @@ class _ApprovalsTabState extends State<ApprovalsTab> {
                     },
                   ),
                 ),
+          ),
+        ],
+      ),
     );
   }
 }

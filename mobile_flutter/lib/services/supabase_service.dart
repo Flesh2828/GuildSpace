@@ -15,6 +15,24 @@ import '../models/integration_model.dart';
 import '../utils/qr_geofence_helper.dart';
 import 'mock_data.dart';
 
+class AdminQrVerifyResult {
+  final bool success;
+  final String action; // 'APPROVED' | 'CHECKED_IN' | 'ALREADY_VERIFIED' | 'ERROR'
+  final String message;
+  final ReservationModel? reservation;
+  final String? roomName;
+  final String? requesterRoleLabel;
+
+  const AdminQrVerifyResult({
+    required this.success,
+    required this.action,
+    required this.message,
+    this.reservation,
+    this.roomName,
+    this.requesterRoleLabel,
+  });
+}
+
 class SupabaseService {
   static final SupabaseClient client = Supabase.instance.client;
 
@@ -781,6 +799,317 @@ class SupabaseService {
           .update({'status': 'IN_USE'})
           .eq('id', id);
     } catch (_) {}
+  }
+
+  /// Verifikasi QR Bukti Reservasi oleh Admin Sarpras (Cara A)
+  /// - PENDING + valid + bebas bentrok -> otomatis APPROVED
+  /// - APPROVED + valid -> otomatis Check-In ke IN_USE
+  static Future<AdminQrVerifyResult> verifyAdminQrScan(String rawQrPayload) async {
+    if (!_currentUser.isAdmin) {
+      return const AdminQrVerifyResult(
+        success: false,
+        action: 'ERROR',
+        message:
+            'Akses ditolak: Hanya Admin Sarpras yang berwenang memindai & memverifikasi QR reservasi.',
+      );
+    }
+
+    final parsed = QrGeofenceHelper.parseQrPayload(rawQrPayload);
+    if (!parsed.valid || parsed.reservationId == null) {
+      return AdminQrVerifyResult(
+        success: false,
+        action: 'ERROR',
+        message:
+            parsed.error ?? 'Format QR tidak dikenali sebagai bukti reservasi GuildSpace.',
+      );
+    }
+
+    final targetId = parsed.reservationId!;
+    var index = _cachedReservations.indexWhere(
+      (r) => r.id.toLowerCase() == targetId.toLowerCase(),
+    );
+    ReservationModel? target = index != -1 ? _cachedReservations[index] : null;
+
+    // Ambil data terbaru dari Supabase agar scan lintas Web <-> Flutter tetap sinkron
+    try {
+      final remoteRow = await client
+          .from('reservations')
+          .select('*, rooms(*)')
+          .ilike('id', targetId)
+          .maybeSingle()
+          .timeout(const Duration(seconds: 4));
+
+      if (remoteRow != null) {
+        var mapped = ReservationModel.fromJson(Map<String, dynamic>.from(remoteRow));
+        if (mapped.room == null && _cachedRooms.isNotEmpty) {
+          final matchedRoom = _cachedRooms.cast<RoomModel?>().firstWhere(
+                (rm) => rm?.id == mapped.roomId,
+                orElse: () => null,
+              );
+          if (matchedRoom != null) {
+            mapped = mapped.copyWith(room: matchedRoom);
+          }
+        }
+        if (index != -1) {
+          _cachedReservations[index] = mapped;
+        } else {
+          _cachedReservations.insert(0, mapped);
+          index = 0;
+        }
+        target = mapped;
+        _notifyReservationsChanged();
+      }
+    } catch (_) {}
+
+    if (target == null) {
+      return AdminQrVerifyResult(
+        success: false,
+        action: 'ERROR',
+        message: 'Bukti QR tidak valid: Reservasi $targetId tidak ditemukan di sistem.',
+      );
+    }
+
+    final matchedRoom = target.room ??
+        _cachedRooms.cast<RoomModel?>().firstWhere(
+              (rm) => rm?.id == target!.roomId,
+              orElse: () => null,
+            );
+    final roomName = matchedRoom?.name ?? target.roomDisplayName;
+
+    var requesterRoleLabel = 'Mahasiswa / Dosen';
+    if (target.userId.isNotEmpty) {
+      if (target.userId == _currentUser.id) {
+        requesterRoleLabel = _currentUser.roleLabel;
+      } else {
+        try {
+          final profileRow = await client
+              .from('profiles')
+              .select('role')
+              .eq('id', target.userId)
+              .maybeSingle()
+              .timeout(const Duration(seconds: 3));
+          final rawRole = profileRow?['role']?.toString().trim().toUpperCase() ?? '';
+          if (rawRole == 'DOSEN') {
+            requesterRoleLabel = 'Dosen';
+          } else if (rawRole == 'MAHASISWA') {
+            requesterRoleLabel = 'Mahasiswa';
+          } else if (rawRole == 'STAF') {
+            requesterRoleLabel = 'Staf Kampus';
+          } else if (rawRole == 'ADMIN') {
+            requesterRoleLabel = 'Administrator';
+          }
+        } catch (_) {}
+      }
+    }
+
+    if (parsed.roomId != null && parsed.roomId != target.roomId) {
+      return AdminQrVerifyResult(
+        success: false,
+        action: 'ERROR',
+        message: 'Bukti QR tidak cocok dengan ruangan pada reservasi ini.',
+        reservation: target,
+        roomName: roomName,
+        requesterRoleLabel: requesterRoleLabel,
+      );
+    }
+
+    if (parsed.proofToken != null) {
+      if (!QrGeofenceHelper.verifyProofToken(target, parsed.proofToken!)) {
+        return AdminQrVerifyResult(
+          success: false,
+          action: 'ERROR',
+          message: 'Token bukti QR tidak cocok atau bukan QR reservasi resmi GuildSpace.',
+          reservation: target,
+          roomName: roomName,
+          requesterRoleLabel: requesterRoleLabel,
+        );
+      }
+    } else if (parsed.dynamicToken != null) {
+      if (!QrGeofenceHelper.verifyDynamicToken(target, parsed.dynamicToken!)) {
+        return AdminQrVerifyResult(
+          success: false,
+          action: 'ERROR',
+          message: 'Token QR dinamis kedaluwarsa atau tidak cocok.',
+          reservation: target,
+          roomName: roomName,
+          requesterRoleLabel: requesterRoleLabel,
+        );
+      }
+    } else if (parsed.source != 'MANUAL_ID') {
+      return AdminQrVerifyResult(
+        success: false,
+        action: 'ERROR',
+        message: 'QR tidak menyertakan token verifikasi bukti reservasi.',
+        reservation: target,
+        roomName: roomName,
+        requesterRoleLabel: requesterRoleLabel,
+      );
+    }
+
+    final tokenUsed = parsed.proofToken ?? parsed.dynamicToken;
+    final statusUpper = target.status.toUpperCase();
+
+    if (statusUpper == 'PENDING') {
+      // Cek bentrok jadwal akademik/SIAKAD
+      final academicConflict = _cachedAcademicBlocks.cast<AcademicScheduleBlock?>().firstWhere(
+            (b) => b != null && b.roomId == target!.roomId && b.overlaps(target.startTime, target.endTime),
+            orElse: () => null,
+          );
+      if (academicConflict != null) {
+        return AdminQrVerifyResult(
+          success: false,
+          action: 'ERROR',
+          message:
+              'Gagal menyetujui: Jadwal bentrok dengan agenda akademik/Sarpras ("${academicConflict.reason}").',
+          reservation: target,
+          roomName: roomName,
+          requesterRoleLabel: requesterRoleLabel,
+        );
+      }
+
+      // Cek bentrok dengan reservasi APPROVED / IN_USE lain
+      final bookingConflict = _cachedReservations.cast<ReservationModel?>().firstWhere(
+            (r) =>
+                r != null &&
+                r.id != target!.id &&
+                r.roomId == target.roomId &&
+                (r.status.toUpperCase() == 'APPROVED' || r.status.toUpperCase() == 'IN_USE') &&
+                target.startTime.isBefore(r.endTime) &&
+                target.endTime.isAfter(r.startTime),
+            orElse: () => null,
+          );
+      if (bookingConflict != null) {
+        return AdminQrVerifyResult(
+          success: false,
+          action: 'ERROR',
+          message:
+              'Gagal menyetujui: Terjadi bentrok jadwal dengan reservasi "${bookingConflict.purpose}".',
+          reservation: target,
+          roomName: roomName,
+          requesterRoleLabel: requesterRoleLabel,
+        );
+      }
+
+      const approvalNote = '[Disetujui otomatis via Scan QR Admin]';
+      final nextNotes = (target.notes != null && target.notes!.trim().isNotEmpty)
+          ? '${target.notes} $approvalNote'
+          : approvalNote;
+
+      final updated = target.copyWith(
+        status: 'APPROVED',
+        dynamicQrToken: tokenUsed ?? target.dynamicQrToken,
+        notes: nextNotes,
+      );
+      if (index != -1) {
+        _cachedReservations[index] = updated;
+      }
+      _notifyReservationsChanged();
+
+      dispatchExternalNotification(
+        eventType: 'BOOKING_APPROVED',
+        title: 'Reservasi ${target.id} Disetujui via QR',
+        message:
+            'Bukti QR ${target.userName} ($requesterRoleLabel) untuk $roomName terverifikasi dan disetujui langsung oleh Admin.',
+      );
+
+      final nowIso = DateTime.now().toUtc().toIso8601String();
+      try {
+        await client.from('reservations').update({
+          'status': 'APPROVED',
+          'dynamic_qr_token': tokenUsed,
+          'updated_at': nowIso,
+        }).eq('id', target.id);
+      } catch (_) {
+        try {
+          await client
+              .from('reservations')
+              .update({'status': 'APPROVED'})
+              .eq('id', target.id);
+        } catch (_) {}
+      }
+
+      return AdminQrVerifyResult(
+        success: true,
+        action: 'APPROVED',
+        message: 'Bukti QR valid! Reservasi otomatis disetujui oleh Admin.',
+        reservation: updated,
+        roomName: roomName,
+        requesterRoleLabel: requesterRoleLabel,
+      );
+    }
+
+    if (statusUpper == 'APPROVED') {
+      final now = DateTime.now();
+      const checkInNote = '[Check-In QR terverifikasi oleh Admin]';
+      final nextNotes = (target.notes != null && target.notes!.trim().isNotEmpty)
+          ? '${target.notes} $checkInNote'
+          : checkInNote;
+
+      final updated = target.copyWith(
+        status: 'IN_USE',
+        checkedInAt: now,
+        dynamicQrToken: tokenUsed ?? target.dynamicQrToken,
+        notes: nextNotes,
+      );
+      if (index != -1) {
+        _cachedReservations[index] = updated;
+      }
+      _notifyReservationsChanged();
+
+      dispatchExternalNotification(
+        eventType: 'CHECK_IN',
+        title: 'QR Check-In Terverifikasi Admin (${target.id})',
+        message:
+            '${target.userName} ($requesterRoleLabel) telah diverifikasi hadir oleh Admin di $roomName.',
+      );
+
+      final nowIso = now.toUtc().toIso8601String();
+      try {
+        await client.from('reservations').update({
+          'status': 'IN_USE',
+          'checked_in_at': nowIso,
+          'dynamic_qr_token': tokenUsed,
+          'updated_at': nowIso,
+        }).eq('id', target.id);
+      } catch (_) {
+        try {
+          await client
+              .from('reservations')
+              .update({'status': 'IN_USE'})
+              .eq('id', target.id);
+        } catch (_) {}
+      }
+
+      return AdminQrVerifyResult(
+        success: true,
+        action: 'CHECKED_IN',
+        message: 'Check-In QR terverifikasi Admin! Ruangan kini Aktif Digunakan.',
+        reservation: updated,
+        roomName: roomName,
+        requesterRoleLabel: requesterRoleLabel,
+      );
+    }
+
+    if (statusUpper == 'IN_USE') {
+      return AdminQrVerifyResult(
+        success: true,
+        action: 'ALREADY_VERIFIED',
+        message:
+            'Reservasi ini sudah diverifikasi sebelumnya dan ruangan sedang Aktif Digunakan.',
+        reservation: target,
+        roomName: roomName,
+        requesterRoleLabel: requesterRoleLabel,
+      );
+    }
+
+    return AdminQrVerifyResult(
+      success: false,
+      action: 'ERROR',
+      message: 'Reservasi ${target.id} berstatus ${target.status} dan tidak dapat diverifikasi.',
+      reservation: target,
+      roomName: roomName,
+      requesterRoleLabel: requesterRoleLabel,
+    );
   }
 
   /// Otomatis membatalkan pemesanan jika batas waktu 15 menit habis tanpa scan

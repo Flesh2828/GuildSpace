@@ -3,6 +3,36 @@ import 'dart:math' as math;
 import '../models/reservation_model.dart';
 import '../models/room_model.dart';
 
+class ReservationQrProofResult {
+  final String proofToken;
+  final String qrPayload;
+
+  const ReservationQrProofResult({
+    required this.proofToken,
+    required this.qrPayload,
+  });
+}
+
+class ParsedReservationQr {
+  final bool valid;
+  final String? reservationId;
+  final String? roomId;
+  final String? proofToken;
+  final String? dynamicToken;
+  final String? source;
+  final String? error;
+
+  const ParsedReservationQr({
+    required this.valid,
+    this.reservationId,
+    this.roomId,
+    this.proofToken,
+    this.dynamicToken,
+    this.source,
+    this.error,
+  });
+}
+
 class DynamicQrTokenResult {
   final String token;
   final int windowIndex;
@@ -64,6 +94,7 @@ class QrGeofenceHelper {
         'GUILDSPACE-DYN-V2|${reservation.id}|${reservation.roomId}|$windowIndex';
     final sig = _fnv1aHash(secretMaterial);
     final token = 'GS-DYN-$windowIndex-$sig';
+    final proof = generateProofQr(reservation);
 
     final rLat = room?.latitude ?? reservation.room?.latitude ?? defaultCampusLat;
     final rLng = room?.longitude ?? reservation.room?.longitude ?? defaultCampusLng;
@@ -79,6 +110,7 @@ class QrGeofenceHelper {
       'room': room?.name ?? reservation.roomDisplayName,
       'user': reservation.userName,
       'token': token,
+      'proofToken': proof.proofToken,
       'window': windowIndex,
       'exp': DateTime.fromMillisecondsSinceEpoch(windowEndMs, isUtc: true)
           .toIso8601String(),
@@ -94,6 +126,149 @@ class QrGeofenceHelper {
       windowIndex: windowIndex,
       secondsRemaining: secondsRemaining,
       payloadJson: payloadJson,
+    );
+  }
+
+  /// Menghasilkan token bukti QR statis yang ringkas dan kompatibel lintas Web & Flutter
+  static ReservationQrProofResult generateProofQr(
+    ReservationModel reservation,
+  ) {
+    final proofMaterial =
+        'GUILDSPACE-PROOF-V2|${reservation.id}|${reservation.roomId}';
+    final proofToken = 'GS-PROOF-${_fnv1aHash(proofMaterial)}';
+    final qrPayload =
+        'GS2|${reservation.id}|${reservation.roomId}|$proofToken';
+    return ReservationQrProofResult(
+      proofToken: proofToken,
+      qrPayload: qrPayload,
+    );
+  }
+
+  /// Validasi token bukti QR reservasi resmi GuildSpace
+  static bool verifyProofToken(
+    ReservationModel reservation,
+    String proofToken,
+  ) {
+    final cleanToken = proofToken.trim().toUpperCase();
+    if (cleanToken.isEmpty) return false;
+    final expected = generateProofQr(reservation).proofToken.toUpperCase();
+    return cleanToken == expected;
+  }
+
+  /// Mem-parse berbagai format QR GuildSpace (GS2|..., JSON Web/Flutter, URL, atau ID manual)
+  static ParsedReservationQr parseQrPayload(String rawInput) {
+    final trimmed = rawInput.trim();
+    if (trimmed.isEmpty) {
+      return const ParsedReservationQr(
+        valid: false,
+        error: 'Kode QR atau ID reservasi kosong.',
+      );
+    }
+
+    // 1. Format ringkas GS2|<id>|<roomId>|<proofToken>[|<dynamicToken>]
+    if (trimmed.startsWith('GS2|')) {
+      final parts = trimmed.split('|');
+      final reservationId = parts.length > 1 ? parts[1].trim() : '';
+      final roomId = parts.length > 2 ? parts[2].trim() : '';
+      final proofToken = parts.length > 3 ? parts[3].trim() : '';
+      final dynamicToken =
+          parts.length > 4 && parts[4].trim().isNotEmpty ? parts[4].trim() : null;
+
+      if (reservationId.isEmpty || roomId.isEmpty || proofToken.isEmpty) {
+        return const ParsedReservationQr(
+          valid: false,
+          error: 'Format QR GuildSpace (GS2) tidak lengkap.',
+        );
+      }
+
+      return ParsedReservationQr(
+        valid: true,
+        reservationId: reservationId,
+        roomId: roomId,
+        proofToken: proofToken,
+        dynamicToken: dynamicToken,
+        source: 'COMPACT_V2',
+      );
+    }
+
+    // 2. Format JSON Web/Flutter (GuildSpace-SmartHub-v2)
+    if (trimmed.startsWith('{')) {
+      try {
+        final decoded = jsonDecode(trimmed);
+        if (decoded is! Map<String, dynamic>) {
+          return const ParsedReservationQr(
+            valid: false,
+            error: 'Format JSON pada QR tidak valid.',
+          );
+        }
+        final reservationId = decoded['id']?.toString().trim() ?? '';
+        if (reservationId.isEmpty) {
+          return const ParsedReservationQr(
+            valid: false,
+            error: 'Payload JSON QR tidak memiliki ID reservasi.',
+          );
+        }
+        final roomId = decoded['roomId']?.toString().trim();
+        final proofToken = decoded['proofToken']?.toString().trim();
+        final dynamicToken = decoded['token']?.toString().trim();
+        return ParsedReservationQr(
+          valid: true,
+          reservationId: reservationId,
+          roomId: (roomId != null && roomId.isNotEmpty) ? roomId : null,
+          proofToken:
+              (proofToken != null && proofToken.isNotEmpty) ? proofToken : null,
+          dynamicToken:
+              (dynamicToken != null && dynamicToken.isNotEmpty) ? dynamicToken : null,
+          source: 'JSON_V2',
+        );
+      } catch (_) {
+        return const ParsedReservationQr(
+          valid: false,
+          error: 'Format JSON pada QR tidak valid.',
+        );
+      }
+    }
+
+    // 3. Format URL
+    if (RegExp(r'^(https?:\/\/|\/)', caseSensitive: false).hasMatch(trimmed)) {
+      final uri = trimmed.startsWith('/')
+          ? Uri.tryParse('https://guildspace.local$trimmed')
+          : Uri.tryParse(trimmed);
+      final reservationId = uri?.queryParameters['id']?.trim() ?? '';
+      if (uri == null || reservationId.isEmpty) {
+        return const ParsedReservationQr(
+          valid: false,
+          error: 'URL QR tidak menyertakan parameter ID reservasi.',
+        );
+      }
+      final roomId = uri.queryParameters['roomId']?.trim();
+      final proofToken = uri.queryParameters['proofToken']?.trim();
+      final dynamicToken = uri.queryParameters['token']?.trim();
+      return ParsedReservationQr(
+        valid: true,
+        reservationId: reservationId,
+        roomId: (roomId != null && roomId.isNotEmpty) ? roomId : null,
+        proofToken:
+            (proofToken != null && proofToken.isNotEmpty) ? proofToken : null,
+        dynamicToken:
+            (dynamicToken != null && dynamicToken.isNotEmpty) ? dynamicToken : null,
+        source: 'URL',
+      );
+    }
+
+    // 4. Input Manual ID Reservasi (cth: GS-101, RB-202609-001)
+    if (RegExp(r'^[A-Z]{2,5}-[A-Z0-9-]+$', caseSensitive: false)
+        .hasMatch(trimmed)) {
+      return ParsedReservationQr(
+        valid: true,
+        reservationId: trimmed.toUpperCase(),
+        source: 'MANUAL_ID',
+      );
+    }
+
+    return const ParsedReservationQr(
+      valid: false,
+      error: 'Format QR tidak dikenali sebagai bukti reservasi GuildSpace.',
     );
   }
 

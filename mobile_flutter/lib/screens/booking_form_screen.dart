@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import '../theme/app_theme.dart';
 import '../utils/date_formatter.dart';
+import '../utils/qr_geofence_helper.dart';
 import '../models/room_model.dart';
 import '../services/supabase_service.dart';
 import '../services/ai_booking_service.dart';
@@ -532,7 +534,9 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
 
       if (!mounted) return;
 
-      // Show Success Dialog
+      final proofQr = QrGeofenceHelper.generateProofQr(newRes);
+
+      // Show Success Dialog with QR Bukti Reservasi
       await showDialog(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -554,24 +558,42 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
               color: AppColors.textPrimary,
             ),
           ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Kode Reservasi: ${newRes.id}',
-                style: const TextStyle(
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.primaryLight,
-                  fontSize: 14,
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Text(
+                  'Kode Reservasi: ${newRes.id}',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.primaryLight,
+                    fontSize: 14,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 6),
-              const Text(
-                'Pengajuan Anda telah tercatat dengan status MENUNGGU (PENDING). Admin kampus akan segera meninjau permohonan ini.',
-                style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
-              ),
-            ],
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: AppColors.border),
+                  ),
+                  child: QrImageView(
+                    data: proofQr.qrPayload,
+                    version: QrVersions.auto,
+                    size: 164.0,
+                    backgroundColor: Colors.white,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                const Text(
+                  'Tunjukkan QR Bukti Reservasi ini kepada Admin Sarpras agar reservasi langsung diverifikasi & disetujui.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
+                ),
+              ],
+            ),
           ),
           actions: [
             ElevatedButton(
