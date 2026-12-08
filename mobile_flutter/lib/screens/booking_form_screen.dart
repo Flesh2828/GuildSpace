@@ -1,3 +1,5 @@
+import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -487,22 +489,35 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
     setState(() => _isSubmitting = true);
 
     try {
-      // 1. Upload dokumen jika ada
+      // 1. Upload dokumen jika ada (baca dari path bila bytes null pada Android file_picker)
       String? attachmentUrl;
-      if (_pickedFile != null && _pickedFile!.bytes != null) {
-        SupabaseService.cacheAttachmentBytes(
-          _pickedFile!.name,
-          _pickedFile!.bytes!,
-        );
-        attachmentUrl = await SupabaseService.uploadBookingDocument(
-          fileName: _pickedFile!.name,
-          fileBytes: _pickedFile!.bytes!,
-        );
-        if (attachmentUrl != null) {
-          SupabaseService.cacheAttachmentBytes(
-            attachmentUrl,
-            _pickedFile!.bytes!,
+      if (_pickedFile != null) {
+        List<int>? fileBytes = _pickedFile!.bytes;
+        if (fileBytes == null && !kIsWeb && _pickedFile!.path != null) {
+          try {
+            fileBytes = await File(_pickedFile!.path!).readAsBytes();
+          } catch (_) {}
+        }
+        if (fileBytes != null && fileBytes.isNotEmpty) {
+          SupabaseService.cacheAttachmentBytes(_pickedFile!.name, fileBytes);
+          attachmentUrl = await SupabaseService.uploadBookingDocument(
+            fileName: _pickedFile!.name,
+            fileBytes: fileBytes,
           );
+          if (attachmentUrl != null) {
+            SupabaseService.cacheAttachmentBytes(attachmentUrl, fileBytes);
+          }
+          if ((attachmentUrl == null || !attachmentUrl.startsWith('http')) &&
+              mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text(
+                  'Lampiran gagal diunggah ke cloud Storage. Pastikan bucket booking-documents sudah aktif di Supabase.',
+                ),
+                backgroundColor: AppColors.statusPending,
+              ),
+            );
+          }
         }
       }
 

@@ -1442,17 +1442,16 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
         { guildId: r.guildId }
       );
 
-      // Sync ke Supabase termasuk lampiran & 8 kolom ML (dengan fallback insert tanpa kolom ML seperti Flutter)
-      const attachmentRef =
-        r.attachmentUrl && /^https?:\/\//.test(r.attachmentUrl)
-          ? r.attachmentUrl
-          : r.attachmentFileName || '';
-      const syncedNotes =
-        attachmentRef && !(r.notes || '').includes('[Lampiran:')
-          ? `${r.notes ? `${r.notes}\n` : ''}[Lampiran: ${attachmentRef}]`
-          : r.notes || null;
+      // Sync ke Supabase termasuk lampiran & kolom ML (selalu tanamkan URL cloud https:// di notes & attachment_url)
+      const remoteAttachmentUrl =
+        r.attachmentUrl && /^https?:\/\//.test(r.attachmentUrl) ? r.attachmentUrl : null;
+      const attachmentRef = remoteAttachmentUrl || r.attachmentFileName || '';
+      const strippedNotes = (r.notes || '').replace(/\s*\[Lampiran:\s*[^\]]+\]/g, '').trim();
+      const syncedNotes = attachmentRef
+        ? `${strippedNotes ? `${strippedNotes}\n` : ''}[Lampiran: ${attachmentRef}]`
+        : strippedNotes || null;
 
-      const basePayload = {
+      const minimalPayload = {
         id: r.id,
         user_id: r.userId,
         room_id: r.roomId,
@@ -1467,11 +1466,14 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
         status: 'PENDING',
       };
 
+      const basePayload = {
+        ...minimalPayload,
+        attachment_name: r.attachmentFileName || null,
+        attachment_url: remoteAttachmentUrl,
+      };
+
       const fullMlPayload = {
         ...basePayload,
-        attachment_name: r.attachmentFileName || null,
-        attachment_url:
-          r.attachmentUrl && /^https?:\/\//.test(r.attachmentUrl) ? r.attachmentUrl : null,
         auto_category: r.autoCategory || null,
         is_spam: r.isSpam ?? false,
         no_show_risk_score: r.noShowRiskScore ?? null,
@@ -1487,7 +1489,10 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
         .insert(fullMlPayload)
         .then(async ({ error }) => {
           if (error) {
-            await supabase.from('reservations').insert(basePayload);
+            const { error: baseErr } = await supabase.from('reservations').insert(basePayload);
+            if (baseErr) {
+              await supabase.from('reservations').insert(minimalPayload);
+            }
           }
           fetchFromSupabase();
         });

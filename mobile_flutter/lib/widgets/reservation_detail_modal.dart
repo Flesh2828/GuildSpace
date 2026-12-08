@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../models/reservation_model.dart';
 import '../theme/app_theme.dart';
 import '../utils/date_formatter.dart';
@@ -223,6 +224,16 @@ class ReservationDetailModal extends StatelessWidget {
                             ),
                           ),
                         ),
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            onPressed: () =>
+                                _openAttachmentExternal(ctx, cleanAttachment),
+                            icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                            label: const Text('Buka di Browser / Unduh'),
+                          ),
+                        ),
                       ] else ...[
                         _buildFallbackDocumentCard(ctx, displayName, cleanAttachment, isHttpUrl),
                       ],
@@ -333,25 +344,34 @@ class ReservationDetailModal extends StatelessWidget {
           ),
           if (isHttpUrl) ...[
             const SizedBox(height: 16),
-            ElevatedButton.icon(
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                onPressed: () => _openAttachmentExternal(ctx, rawAttachment),
+                icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                label: const Text('Buka / Unduh Dokumen'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextButton.icon(
               onPressed: () async {
                 await Clipboard.setData(ClipboardData(text: rawAttachment));
                 if (ctx.mounted) {
                   ScaffoldMessenger.of(ctx).showSnackBar(
                     const SnackBar(
-                      content: Text(
-                          'Tautan dokumen disalin! Tempel di browser untuk membuka/mengunduh.'),
+                      content: Text('Tautan dokumen disalin ke clipboard.'),
                       backgroundColor: AppColors.statusAvailable,
                     ),
                   );
                 }
               },
-              icon: const Icon(Icons.copy_rounded, size: 16),
+              icon: const Icon(Icons.copy_rounded, size: 15),
               label: const Text('Salin Link Dokumen'),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.primary,
-                foregroundColor: Colors.white,
-              ),
             ),
           ] else ...[
             const SizedBox(height: 14),
@@ -364,6 +384,31 @@ class ReservationDetailModal extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  Future<void> _openAttachmentExternal(BuildContext ctx, String url) async {
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null) return;
+    try {
+      final launched = await launchUrl(
+        uri,
+        mode: LaunchMode.externalApplication,
+      );
+      if (!launched) {
+        await launchUrl(uri, mode: LaunchMode.platformDefault);
+      }
+    } catch (_) {
+      await Clipboard.setData(ClipboardData(text: url));
+      if (ctx.mounted) {
+        ScaffoldMessenger.of(ctx).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Tidak dapat membuka browser otomatis. Tautan dokumen sudah disalin.',
+            ),
+          ),
+        );
+      }
+    }
   }
 
   Future<void> _handleDecision(BuildContext context, bool isApprove) async {

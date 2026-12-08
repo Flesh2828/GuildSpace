@@ -459,16 +459,17 @@ export const ReservationFormView = () => {
         const uploaded = await uploadBookingDocument(attachedFile);
         attachmentUrl = uploaded.url;
         attachmentFileName = uploaded.fileName;
+        if (!uploaded.isRemote) {
+          addToast(
+            'Lampiran gagal diunggah ke Cloud Storage. Pastikan migrasi SQL 20261207_booking_documents_bucket.sql sudah dijalankan di Supabase.',
+            'warning'
+          );
+        }
       }
 
       const startIso = `${date}T${startTime}:00.000Z`;
       const endIso = `${date}T${endTime}:00.000Z`;
-      const combinedNotes = [
-        notes.trim(),
-        attachmentFileName ? `[Lampiran: ${attachmentFileName}]` : '',
-      ]
-        .filter(Boolean)
-        .join(' ');
+      const cleanNotes = notes.trim();
 
       const mlFields = extractMlReservationFields(mlBundle);
 
@@ -484,7 +485,7 @@ export const ReservationFormView = () => {
           purpose: purpose.trim(),
           participantCount,
           additionalFacilities: additionalFacilities.trim() || undefined,
-          notes: combinedNotes || undefined,
+          notes: cleanNotes || undefined,
           attachmentUrl,
           attachmentFileName,
           ...mlFields,
