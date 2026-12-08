@@ -6,6 +6,7 @@ import { getRoleDisplayLabel } from '@/lib/authHelpers';
 import { Reservation } from '@/types';
 import { MlReservationInsightsStrip } from '@/components/MlWidgets';
 import { ReservationActionModal } from '@/components/ReservationActionModal';
+import { AdminQrScannerModal } from '@/components/AdminQrScannerModal';
 import {
   CheckCircle2,
   XCircle,
@@ -17,16 +18,18 @@ import {
   X,
   ShieldCheck,
   Paperclip,
+  ScanLine,
 } from 'lucide-react';
 
 export const ApprovalsView = () => {
   const { currentUser, rooms, reservations, logs, approveReservation, rejectReservation } = useApp();
 
-  const [activeFilter, setActiveFilter] = useState<'PENDING' | 'APPROVED' | 'REJECTED' | 'ALL'>(
-    'PENDING'
-  );
+  const [activeFilter, setActiveFilter] = useState<
+    'PENDING' | 'APPROVED' | 'IN_USE' | 'REJECTED' | 'ALL'
+  >('PENDING');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedReservation, setSelectedReservation] = useState<Reservation | null>(null);
+  const [isQrScannerOpen, setIsQrScannerOpen] = useState(false);
   const [actionModal, setActionModal] = useState<{
     mode: 'APPROVE' | 'REJECT';
     reservation: Reservation;
@@ -49,6 +52,7 @@ export const ApprovalsView = () => {
 
   const pendingCount = reservations.filter((r) => r.status === 'PENDING').length;
   const approvedCount = reservations.filter((r) => r.status === 'APPROVED').length;
+  const inUseCount = reservations.filter((r) => r.status === 'IN_USE').length;
   const rejectedCount = reservations.filter((r) => r.status === 'REJECTED').length;
 
   const formatDateTime = (startIso: string, endIso: string) => {
@@ -120,60 +124,85 @@ export const ApprovalsView = () => {
           </p>
         </div>
 
-        {/* Segmented Glass Filter Tabs */}
-        <div className="flex items-center gap-1.5 p-1.5 rounded-2xl glass-card text-xs font-bold overflow-x-auto self-start lg:self-auto">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 self-start lg:self-auto">
           <button
-            onClick={() => setActiveFilter('PENDING')}
-            className={`px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 whitespace-nowrap ${
-              activeFilter === 'PENDING'
-                ? 'bg-amber-600 text-white shadow-sm'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
-            }`}
+            type="button"
+            onClick={() => setIsQrScannerOpen(true)}
+            className="px-4 py-2.5 rounded-2xl btn-teal font-extrabold text-xs flex items-center justify-center gap-2 shadow-sm whitespace-nowrap"
           >
-            <span>Menunggu</span>
-            <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-black/15 font-mono">
-              {pendingCount}
-            </span>
+            <ScanLine className="w-4 h-4" />
+            <span>Scan QR Pemesan</span>
           </button>
 
-          <button
-            onClick={() => setActiveFilter('APPROVED')}
-            className={`px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 whitespace-nowrap ${
-              activeFilter === 'APPROVED'
-                ? 'bg-emerald-600 text-white shadow-sm'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
-            }`}
-          >
-            <span>Disetujui</span>
-            <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-black/15 font-mono">
-              {approvedCount}
-            </span>
-          </button>
+          {/* Segmented Glass Filter Tabs */}
+          <div className="flex items-center gap-1.5 p-1.5 rounded-2xl glass-card text-xs font-bold overflow-x-auto">
+            <button
+              onClick={() => setActiveFilter('PENDING')}
+              className={`px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 whitespace-nowrap ${
+                activeFilter === 'PENDING'
+                  ? 'bg-amber-600 text-white shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+              }`}
+            >
+              <span>Menunggu</span>
+              <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-black/15 font-mono">
+                {pendingCount}
+              </span>
+            </button>
 
-          <button
-            onClick={() => setActiveFilter('REJECTED')}
-            className={`px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 whitespace-nowrap ${
-              activeFilter === 'REJECTED'
-                ? 'bg-rose-600 text-white shadow-sm'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
-            }`}
-          >
-            <span>Ditolak</span>
-            <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-black/15 font-mono">
-              {rejectedCount}
-            </span>
-          </button>
+            <button
+              onClick={() => setActiveFilter('APPROVED')}
+              className={`px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 whitespace-nowrap ${
+                activeFilter === 'APPROVED'
+                  ? 'bg-emerald-600 text-white shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+              }`}
+            >
+              <span>Disetujui</span>
+              <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-black/15 font-mono">
+                {approvedCount}
+              </span>
+            </button>
 
-          <button
-            onClick={() => setActiveFilter('ALL')}
-            className={`px-3 py-1.5 rounded-xl transition-all whitespace-nowrap ${
-              activeFilter === 'ALL'
-                ? 'btn-teal text-white'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
-            }`}
-          >
-            Semua
-          </button>
+            <button
+              onClick={() => setActiveFilter('IN_USE')}
+              className={`px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 whitespace-nowrap ${
+                activeFilter === 'IN_USE'
+                  ? 'bg-teal-700 text-white shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+              }`}
+            >
+              <span>Aktif</span>
+              <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-black/15 font-mono">
+                {inUseCount}
+              </span>
+            </button>
+
+            <button
+              onClick={() => setActiveFilter('REJECTED')}
+              className={`px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 whitespace-nowrap ${
+                activeFilter === 'REJECTED'
+                  ? 'bg-rose-600 text-white shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+              }`}
+            >
+              <span>Ditolak</span>
+              <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-black/15 font-mono">
+                {rejectedCount}
+              </span>
+            </button>
+
+            <button
+              onClick={() => setActiveFilter('ALL')}
+              className={`px-3 py-1.5 rounded-xl transition-all whitespace-nowrap ${
+                activeFilter === 'ALL'
+                  ? 'btn-teal text-white'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+              }`}
+            >
+              Semua
+            </button>
+          </div>
         </div>
       </div>
 
@@ -494,6 +523,12 @@ export const ApprovalsView = () => {
         defaultNote={`Disetujui oleh ${getRoleDisplayLabel(currentUser.role)}.`}
         onClose={() => setActionModal(null)}
         onConfirm={handleConfirmAction}
+      />
+
+      {/* Admin QR Scanner Modal */}
+      <AdminQrScannerModal
+        isOpen={isQrScannerOpen}
+        onClose={() => setIsQrScannerOpen(false)}
       />
     </div>
   );

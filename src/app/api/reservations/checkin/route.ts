@@ -1,16 +1,39 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { validateGeofence, verifyDynamicQrToken } from '@/lib/qrGeofence';
+import {
+  validateGeofence,
+  verifyDynamicQrToken,
+  verifyReservationProofToken,
+} from '@/lib/qrGeofence';
 
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { reservation, room, token, userLat, userLng } = body;
+    const { reservation, room, token, proofToken, mode, userLat, userLng } = body;
 
     if (!reservation?.id || !reservation?.roomId) {
       return NextResponse.json(
         { success: false, error: 'Data reservasi tidak lengkap.' },
         { status: 400 }
       );
+    }
+
+    if (mode === 'ADMIN_QR_VERIFY') {
+      const proofCheck = verifyReservationProofToken(reservation, String(proofToken || ''));
+      if (!proofCheck.valid) {
+        return NextResponse.json(
+          { success: false, error: proofCheck.reason },
+          { status: 403 }
+        );
+      }
+
+      return NextResponse.json({
+        success: true,
+        mode: 'ADMIN_QR_VERIFY',
+        verifiedAt: new Date().toISOString(),
+        reservationId: reservation.id,
+        roomId: reservation.roomId,
+        message: 'Bukti QR Reservasi terverifikasi oleh Admin.',
+      });
     }
 
     const tokenCheck = verifyDynamicQrToken(reservation, String(token || ''));

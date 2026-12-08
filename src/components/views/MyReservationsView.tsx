@@ -6,13 +6,8 @@ import { Reservation } from '@/types';
 import { QrCodeCanvas } from '@/components/QrCodeCanvas';
 import { MlReservationInsightsStrip } from '@/components/MlWidgets';
 import { ReservationActionModal } from '@/components/ReservationActionModal';
-import {
-  generateDynamicQrToken,
-  validateGeofence,
-  DEFAULT_CAMPUS_LAT,
-  DEFAULT_CAMPUS_LNG,
-  QR_ROTATION_SECONDS,
-} from '@/lib/qrGeofence';
+import { getRoleDisplayLabel } from '@/lib/authHelpers';
+import { generateReservationProofQr } from '@/lib/qrGeofence';
 import {
   Clock,
   Building,
@@ -30,9 +25,10 @@ import {
   Timer,
   ShieldAlert,
   Paperclip,
-  ScanLine,
-  MapPin,
   RefreshCw,
+  Copy,
+  Check,
+  ShieldCheck,
 } from 'lucide-react';
 
 export const MyReservationsView = () => {
@@ -42,9 +38,11 @@ export const MyReservationsView = () => {
     reservations,
     logs,
     cancelReservation,
-    checkInReservation,
     expireGhostBooking,
     runAutoReleaseNow,
+    refreshReservationsFromCloud,
+    autoOpenQrReservationId,
+    setAutoOpenQrReservationId,
     setActiveTab,
   } = useApp();
 
@@ -56,21 +54,32 @@ export const MyReservationsView = () => {
   const [selectedQrReservation, setSelectedQrReservation] = useState<Reservation | null>(null);
   const [cancelTargetReservation, setCancelTargetReservation] = useState<Reservation | null>(null);
   const [countdownSeconds, setCountdownSeconds] = useState<number>(14 * 60 + 58);
-  const [qrNowMs, setQrNowMs] = useState<number>(() => Date.now());
-  const [geoMode, setGeoMode] = useState<'INSIDE' | 'OUTSIDE' | 'REAL_GPS'>('INSIDE');
-  const [realCoords, setRealCoords] = useState<{ lat: number; lng: number } | null>(null);
-  const [geoStatusMsg, setGeoStatusMsg] = useState<string>('');
-  const [isScanningSimulated, setIsScanningSimulated] = useState(false);
+  const [isRefreshingCloud, setIsRefreshingCloud] = useState(false);
+  const [copiedQrCode, setCopiedQrCode] = useState(false);
 
-  // 15-minute Anti Ghost-Booking countdown timer + 1s Dynamic QR Rotation ticker
+  const liveQrReservation = useMemo(() => {
+    if (!selectedQrReservation) return null;
+    return reservations.find((r) => r.id === selectedQrReservation.id) || selectedQrReservation;
+  }, [selectedQrReservation, reservations]);
+
+  // Auto-open QR Bukti Reservasi setelah Mahasiswa/Dosen mengirim pengajuan baru
   React.useEffect(() => {
-    if (!selectedQrReservation) return;
+    if (!autoOpenQrReservationId) return;
+    const match = reservations.find((r) => r.id === autoOpenQrReservationId);
+    if (match) {
+      setSelectedQrReservation(match);
+      setAutoOpenQrReservationId(null);
+    }
+  }, [autoOpenQrReservationId, reservations, setAutoOpenQrReservationId]);
+
+  // 15-minute Anti Ghost-Booking countdown timer ONLY when status === 'APPROVED' (never on PENDING)
+  React.useEffect(() => {
+    if (!liveQrReservation || liveQrReservation.status !== 'APPROVED') return;
     const interval = setInterval(() => {
-      setQrNowMs(Date.now());
       setCountdownSeconds((prev) => {
         if (prev <= 1) {
           clearInterval(interval);
-          expireGhostBooking(selectedQrReservation.id);
+          expireGhostBooking(liveQrReservation.id);
           setSelectedQrReservation(null);
           return 0;
         }
@@ -78,7 +87,7 @@ export const MyReservationsView = () => {
       });
     }, 1000);
     return () => clearInterval(interval);
-  }, [selectedQrReservation, expireGhostBooking]);
+  }, [liveQrReservation, expireGhostBooking]);
 
   const formatCountdown = (totalSec: number) => {
     const mins = Math.floor(totalSec / 60);
@@ -141,78 +150,37 @@ export const MyReservationsView = () => {
   };
 
   const buildQrPayload = (res: Reservation) => {
-    const room = rooms.find((r) => r.id === res.roomId);
-    return generateDynamicQrToken(res, room, qrNowMs).payloadJson;
+    return generateReservationProofQr(res).qrPayload;
   };
 
   const selectedQrRoom = useMemo(
-    () => (selectedQrReservation ? rooms.find((r) => r.id === selectedQrReservation.roomId) : undefined),
-    [rooms, selectedQrReservation]
+    () => (liveQrReservation ? rooms.find((r) => r.id === liveQrReservation.roomId) : undefined),
+    [rooms, liveQrReservation]
   );
 
-  const activeDynamicQr = useMemo(() => {
-    if (!selectedQrReservation) return null;
-    return generateDynamicQrToken(selectedQrReservation, selectedQrRoom, qrNowMs);
-  }, [selectedQrReservation, selectedQrRoom, qrNowMs]);
+  const activeProofQr = useMemo(() => {
+    if (!liveQrReservation) return null;
+    return generateReservationProofQr(liveQrReservation);
+  }, [liveQrReservation]);
 
-  const effectiveUserCoords = useMemo(() => {
-    const baseLat = selectedQrRoom?.latitude ?? DEFAULT_CAMPUS_LAT;
-    const baseLng = selectedQrRoom?.longitude ?? DEFAULT_CAMPUS_LNG;
-    if (geoMode === 'REAL_GPS' && realCoords) {
-      return realCoords;
+  const handleCopyQrPayload = async () => {
+    if (!activeProofQr) return;
+    try {
+      await navigator.clipboard.writeText(activeProofQr.qrPayload);
+      setCopiedQrCode(true);
+      setTimeout(() => setCopiedQrCode(false), 2000);
+    } catch {
+      // Abaikan jika clipboard diblokir browser
     }
-    if (geoMode === 'OUTSIDE') {
-      // ~420 meters away from room (outside geofence radius)
-      return { lat: baseLat + 0.0038, lng: baseLng + 0.0004 };
-    }
-    // ~12 meters inside room geofence
-    return { lat: baseLat + 0.00009, lng: baseLng + 0.00006 };
-  }, [geoMode, realCoords, selectedQrRoom]);
-
-  const liveGeoValidation = useMemo(() => {
-    if (!selectedQrReservation) return null;
-    return validateGeofence(
-      effectiveUserCoords.lat,
-      effectiveUserCoords.lng,
-      selectedQrRoom
-    );
-  }, [selectedQrReservation, effectiveUserCoords, selectedQrRoom]);
-
-  const handleRequestRealGps = () => {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setGeoStatusMsg('Browser tidak mendukung Geolocation API.');
-      return;
-    }
-    setGeoStatusMsg('Mengambil koordinat GPS perangkat...');
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setRealCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
-        setGeoMode('REAL_GPS');
-        setGeoStatusMsg(
-          `GPS Aktif: ${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)}`
-        );
-      },
-      () => {
-        setGeoStatusMsg('Izin GPS ditolak browser; gunakan simulasi radius lokasi di bawah.');
-      },
-      { enableHighAccuracy: true, timeout: 6000 }
-    );
   };
 
-  const handleSimulateQrCheckIn = () => {
-    if (!selectedQrReservation || !activeDynamicQr) return;
-    setIsScanningSimulated(true);
-    setTimeout(() => {
-      const result = checkInReservation(selectedQrReservation.id, {
-        dynamicQrToken: activeDynamicQr.token,
-        userLat: effectiveUserCoords.lat,
-        userLng: effectiveUserCoords.lng,
-      });
-      setIsScanningSimulated(false);
-      if (result.success) {
-        setSelectedQrReservation(null);
-      }
-    }, 450);
+  const handleRefreshCloudStatus = async () => {
+    setIsRefreshingCloud(true);
+    try {
+      await refreshReservationsFromCloud();
+    } finally {
+      setIsRefreshingCloud(false);
+    }
   };
 
   return (
@@ -414,14 +382,21 @@ export const MyReservationsView = () => {
                       </p>
                     )}
 
+                    {res.status === 'PENDING' && (
+                      <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-amber-500/15 text-amber-900 text-xs font-bold border border-amber-300/80">
+                        <QrCode className="w-3.5 h-3.5 text-amber-700" />
+                        Tunjukkan QR ke Admin untuk verifikasi &amp; persetujuan otomatis.
+                      </div>
+                    )}
+
                     {res.status === 'IN_USE' && (
                       <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-emerald-500/15 text-emerald-900 text-xs font-bold border border-emerald-300/80">
                         <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                        QR Dinamis &amp; Geofencing terverifikasi
+                        Terverifikasi oleh Admin — Ruangan Aktif Digunakan
                         {res.checkInDistanceMeters != null
                           ? ` (${res.checkInDistanceMeters}m)`
                           : ''}
-                        . Ruangan aktif digunakan.
+                        .
                       </div>
                     )}
 
@@ -435,17 +410,31 @@ export const MyReservationsView = () => {
 
                   {/* Actions Column */}
                   <div className="flex flex-wrap md:flex-col justify-end md:justify-center items-end gap-2">
+                    {res.status === 'PENDING' && (
+                      <button
+                        onClick={() => {
+                          setCopiedQrCode(false);
+                          setSelectedQrReservation(res);
+                        }}
+                        className="px-4 py-2 rounded-xl btn-teal text-xs font-bold flex items-center gap-1.5"
+                      >
+                        <QrCode className="w-3.5 h-3.5" />
+                        <span>QR Bukti Reservasi</span>
+                      </button>
+                    )}
+
                     {res.status === 'APPROVED' && (
                       <>
                         <button
                           onClick={() => {
+                            setCopiedQrCode(false);
                             setCountdownSeconds(14 * 60 + 58);
                             setSelectedQrReservation(res);
                           }}
                           className="px-4 py-2 rounded-xl btn-teal text-xs font-bold flex items-center gap-1.5"
                         >
                           <QrCode className="w-3.5 h-3.5" />
-                          <span>Smart QR Pass</span>
+                          <span>QR Check-In (Admin)</span>
                         </button>
 
                         <button
@@ -585,8 +574,8 @@ export const MyReservationsView = () => {
         </div>
       )}
 
-      {/* SMART CHECK-IN DYNAMIC QR PASS + GEOFENCING MODAL */}
-      {selectedQrReservation && activeDynamicQr && (
+      {/* SMART QR PROOF & ADMIN VERIFICATION MODAL */}
+      {liveQrReservation && activeProofQr && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-md">
           <div className="glass-dock rounded-[28px] max-w-md w-full p-6 space-y-4 relative text-center max-h-[92vh] overflow-y-auto">
             <button
@@ -596,128 +585,142 @@ export const MyReservationsView = () => {
               <X className="w-4 h-4" />
             </button>
 
-            <div className="space-y-1">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-brand-mint text-brand-tealDark text-[10px] font-extrabold uppercase tracking-wider">
-                <QrCode className="w-3.5 h-3.5" />
-                Dynamic QR Pass + Geofencing Anti-Cheat
-              </span>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-center gap-1.5 flex-wrap">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-brand-mint text-brand-tealDark text-[10px] font-extrabold uppercase tracking-wider">
+                  <QrCode className="w-3.5 h-3.5" />
+                  QR Bukti Reservasi Resmi
+                </span>
+                <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 text-[10px] font-extrabold uppercase tracking-wider">
+                  {getRoleDisplayLabel(currentUser.role)}
+                </span>
+              </div>
               <h3 className="text-base font-extrabold text-slate-900 pt-1">
-                {selectedQrReservation.purpose}
+                {liveQrReservation.purpose}
               </h3>
               <p className="text-xs text-slate-600 font-mono">
-                {selectedQrReservation.id} • {selectedQrRoom?.name}
+                {liveQrReservation.id} • {selectedQrRoom?.name || liveQrReservation.roomId}
+              </p>
+              <p className="text-[11px] font-mono text-slate-500">
+                {formatDateTime(liveQrReservation.startTime, liveQrReservation.endTime)}
               </p>
             </div>
 
-            {/* Real Scannable Rotating QR Code */}
-            <div className="flex flex-col items-center gap-2.5 p-4 rounded-3xl bg-white/90 border border-white shadow-inner">
-              <QrCodeCanvas value={activeDynamicQr.payloadJson} size={172} />
+            {/* Real Scannable Proof QR Code */}
+            <div className="flex flex-col items-center gap-3 p-4 rounded-3xl bg-white/95 border border-white shadow-inner">
+              <QrCodeCanvas value={activeProofQr.qrPayload} size={216} />
 
-              {/* Rotating Token Strip */}
-              <div className="w-full space-y-1">
-                <div className="flex items-center justify-between text-[10px] font-mono font-bold text-slate-600 px-1">
-                  <span>Token: {activeDynamicQr.token}</span>
-                  <span className="text-brand-tealDark">
-                    Rotasi: {activeDynamicQr.secondsRemaining}d
-                  </span>
+              {/* Copyable QR Proof Code */}
+              <div className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200/80 text-[11px] font-mono text-slate-700">
+                <span className="truncate select-all">{activeProofQr.qrPayload}</span>
+                <button
+                  type="button"
+                  onClick={handleCopyQrPayload}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-[10px] font-bold text-slate-700 flex-shrink-0"
+                >
+                  {copiedQrCode ? (
+                    <>
+                      <Check className="w-3 h-3 text-emerald-600" />
+                      <span>Disalin</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3 h-3" />
+                      <span>Salin</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {liveQrReservation.status === 'APPROVED' && (
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/15 text-amber-900 border border-amber-300 text-xs font-mono font-extrabold tabular-nums">
+                  <Timer className="w-3.5 h-3.5 text-amber-600" />
+                  Auto-Release 15m: {formatCountdown(countdownSeconds)}
                 </div>
-                <div className="w-full h-1.5 rounded-full bg-slate-200 overflow-hidden">
-                  <div
-                    className="h-full bg-brand-teal transition-all duration-1000"
-                    style={{
-                      width: `${Math.round(
-                        (activeDynamicQr.secondsRemaining / QR_ROTATION_SECONDS) * 100
-                      )}%`,
-                    }}
+              )}
+            </div>
+
+            {/* Live Admin Verification Status Banner */}
+            {liveQrReservation.status === 'PENDING' && (
+              <div className="p-4 rounded-2xl bg-amber-50/90 border border-amber-200 text-left space-y-2.5 text-xs">
+                <div className="flex items-center gap-2 font-extrabold text-amber-900">
+                  <Clock className="w-4 h-4 text-amber-600 flex-shrink-0" />
+                  <span>Menunggu Scan Verifikasi Admin</span>
+                </div>
+                <p className="text-[11px] text-amber-800 leading-relaxed">
+                  Tunjukkan QR ini kepada <strong>Admin Sarpras</strong>. Begitu Admin memindai
+                  lewat menu <em>Scan QR Pemesan</em>, reservasi Anda otomatis disetujui tanpa
+                  proses manual.
+                </p>
+                <button
+                  type="button"
+                  disabled={isRefreshingCloud}
+                  onClick={handleRefreshCloudStatus}
+                  className="w-full py-2 px-3 rounded-xl bg-white hover:bg-amber-100/60 border border-amber-300 text-amber-900 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${isRefreshingCloud ? 'animate-spin' : ''}`}
                   />
+                  <span>{isRefreshingCloud ? 'Memeriksa status...' : 'Cek Status Terbaru'}</span>
+                </button>
+              </div>
+            )}
+
+            {liveQrReservation.status === 'APPROVED' && (
+              <div className="p-4 rounded-2xl bg-emerald-50/90 border border-emerald-200 text-left space-y-2.5 text-xs">
+                <div className="flex items-center gap-2 font-extrabold text-emerald-900">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600 flex-shrink-0" />
+                  <span>TERVERIFIKASI &amp; DISETUJUI OLEH ADMIN</span>
                 </div>
-              </div>
-
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/15 text-amber-900 border border-amber-300 text-xs font-mono font-extrabold tabular-nums">
-                <Timer className="w-3.5 h-3.5 text-amber-600" />
-                Auto-Release 15m: {formatCountdown(countdownSeconds)}
-              </div>
-            </div>
-
-            {/* GPS / Geofencing Radius Validator */}
-            <div className="p-3.5 rounded-2xl bg-white/75 border border-slate-200/80 text-left space-y-2.5 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="font-extrabold text-slate-800 flex items-center gap-1.5">
-                  <MapPin className="w-3.5 h-3.5 text-brand-teal" />
-                  Validasi Radius GPS (Geofencing)
-                </span>
+                <p className="text-[11px] text-emerald-800 leading-relaxed">
+                  Reservasi resmi disetujui. Tunjukkan kembali QR ini ke Admin saat tiba di lokasi
+                  ruangan untuk verifikasi Check-In (Aktif Digunakan).
+                </p>
                 <button
                   type="button"
-                  onClick={handleRequestRealGps}
-                  className="text-[10px] font-bold text-brand-teal hover:underline"
+                  onClick={() => {
+                    setSelectedSlipReservation(liveQrReservation);
+                    setSelectedQrReservation(null);
+                  }}
+                  className="w-full py-2.5 px-3 rounded-xl btn-teal font-bold text-xs flex items-center justify-center gap-1.5"
                 >
-                  Pakai GPS Asli
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Cetak Slip Izin</span>
                 </button>
               </div>
+            )}
 
-              <div className="grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setGeoMode('INSIDE')}
-                  className={`py-1.5 px-2 rounded-xl text-[10px] font-bold border ${
-                    geoMode === 'INSIDE'
-                      ? 'bg-emerald-600 text-white border-emerald-600'
-                      : 'bg-white text-slate-600 border-slate-200'
-                  }`}
-                >
-                  Dalam Ruangan (~12m)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setGeoMode('OUTSIDE')}
-                  className={`py-1.5 px-2 rounded-xl text-[10px] font-bold border ${
-                    geoMode === 'OUTSIDE'
-                      ? 'bg-rose-600 text-white border-rose-600'
-                      : 'bg-white text-slate-600 border-slate-200'
-                  }`}
-                >
-                  Luar Kampus (~420m)
-                </button>
-              </div>
-
-              {geoStatusMsg && (
-                <p className="text-[10px] text-slate-500 font-mono">{geoStatusMsg}</p>
-              )}
-
-              {liveGeoValidation && (
-                <div
-                  className={`p-2.5 rounded-xl text-[11px] font-semibold border ${
-                    liveGeoValidation.valid
-                      ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
-                      : 'bg-rose-50 text-rose-900 border-rose-200'
-                  }`}
-                >
-                  {liveGeoValidation.message}
+            {liveQrReservation.status === 'IN_USE' && (
+              <div className="p-4 rounded-2xl bg-emerald-600/15 border border-emerald-300 text-left space-y-2.5 text-xs">
+                <div className="flex items-center gap-2 font-extrabold text-emerald-950">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
+                  <span>CHECK-IN TERVERIFIKASI ADMIN — RUANGAN AKTIF DIGUNAKAN</span>
                 </div>
-              )}
-            </div>
+                <p className="text-[11px] text-emerald-900 leading-relaxed">
+                  Kehadiran Anda telah diverifikasi oleh Admin Sarpras. Ruangan saat ini aktif
+                  digunakan.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedSlipReservation(liveQrReservation);
+                    setSelectedQrReservation(null);
+                  }}
+                  className="w-full py-2.5 px-3 rounded-xl btn-teal font-bold text-xs flex items-center justify-center gap-1.5"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Slip Izin Aktif</span>
+                </button>
+              </div>
+            )}
 
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => {
-                  expireGhostBooking(selectedQrReservation.id);
-                  setSelectedQrReservation(null);
-                }}
-                className="py-2.5 px-3 rounded-2xl bg-white/80 hover:bg-rose-50 border border-rose-200 text-rose-700 font-bold text-xs transition-colors"
-              >
-                Simulasi Timeout
-              </button>
-              <button
-                type="button"
-                disabled={isScanningSimulated}
-                onClick={handleSimulateQrCheckIn}
-                className="py-2.5 px-3 rounded-2xl btn-teal font-bold text-xs flex items-center justify-center gap-1.5"
-              >
-                <ScanLine className="w-3.5 h-3.5" />
-                <span>{isScanningSimulated ? 'Memverifikasi...' : 'Verifikasi Check-In'}</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => setSelectedQrReservation(null)}
+              className="w-full py-2.5 px-3 rounded-2xl glass-pill hover:bg-white text-slate-700 font-bold text-xs transition-colors"
+            >
+              Tutup QR
+            </button>
           </div>
         </div>
       )}

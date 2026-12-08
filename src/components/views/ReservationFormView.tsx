@@ -74,6 +74,7 @@ export const ReservationFormView = () => {
     setBookingSlotPrefill,
     uploadBookingDocument,
     createReservation,
+    setAutoOpenQrReservationId,
     setActiveTab,
     addToast,
   } = useApp();
@@ -499,6 +500,7 @@ export const ReservationFormView = () => {
         setNotes('');
         setAttachedFile(null);
         setSelectedRoomForBooking(null);
+        setAutoOpenQrReservationId(result.reservation?.id || null);
         setActiveTab('my_bookings');
       }
     } finally {

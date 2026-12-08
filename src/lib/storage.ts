@@ -465,9 +465,13 @@ export const StorageService = {
       );
 
       if (conflictCheck.hasConflict) {
+        const conflictLabel =
+          conflictCheck.conflictingBooking?.purpose ||
+          conflictCheck.conflictingAcademicBlock?.reason ||
+          'jadwal lain';
         return {
           success: false,
-          error: `Gagal menyetujui: Terjadi bentrok jadwal dengan reservasi lain yang baru saja disetujui ("${conflictCheck.conflictingBooking?.purpose}").`,
+          error: `Gagal menyetujui: Terjadi bentrok jadwal dengan reservasi lain yang baru saja disetujui ("${conflictLabel}").`,
         };
       }
     }

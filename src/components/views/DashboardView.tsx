@@ -6,6 +6,7 @@ import { getRoleDisplayLabel, isAdminRole } from '@/lib/authHelpers';
 import { Reservation } from '@/types';
 import { MlReservationInsightsStrip } from '@/components/MlWidgets';
 import { ReservationActionModal } from '@/components/ReservationActionModal';
+import { AdminQrScannerModal } from '@/components/AdminQrScannerModal';
 import {
   Building2,
   Clock,
@@ -18,6 +19,7 @@ import {
   MapPin,
   CalendarCheck,
   Zap,
+  ScanLine,
 } from 'lucide-react';
 
 export const DashboardView = () => {
@@ -32,6 +34,7 @@ export const DashboardView = () => {
   } = useApp();
 
   const isUserAdmin = isAdminRole(currentUser.role);
+  const [isQrScannerOpen, setIsQrScannerOpen] = useState(false);
   const [actionModal, setActionModal] = useState<{
     mode: 'APPROVE' | 'REJECT';
     reservation: Reservation;
@@ -116,6 +119,16 @@ export const DashboardView = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
+            {isUserAdmin && (
+              <button
+                type="button"
+                onClick={() => setIsQrScannerOpen(true)}
+                className="px-5 py-3 rounded-2xl bg-slate-900/90 hover:bg-slate-900 text-white font-extrabold text-xs sm:text-sm shadow-lg transition-all flex items-center gap-2 border border-white/20"
+              >
+                <ScanLine className="w-4 h-4 text-teal-300" />
+                <span>Scan QR Pemesan</span>
+              </button>
+            )}
             <button
               onClick={() => setActiveTab('new_booking')}
               className="px-5 py-3 rounded-2xl bg-white text-brand-tealDark hover:bg-teal-50 font-extrabold text-xs sm:text-sm shadow-lg transition-all flex items-center gap-2 group"
@@ -538,6 +551,14 @@ export const DashboardView = () => {
           setActionModal(null);
         }}
       />
+
+      {/* Admin QR Scanner Modal */}
+      {isUserAdmin && (
+        <AdminQrScannerModal
+          isOpen={isQrScannerOpen}
+          onClose={() => setIsQrScannerOpen(false)}
+        />
+      )}
     </div>
   );
 };

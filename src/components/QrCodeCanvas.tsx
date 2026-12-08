@@ -16,7 +16,7 @@ export const QrCodeCanvas = ({ value, size = 176, className = '' }: QrCodeCanvas
     let active = true;
     QRCode.toDataURL(value, {
       width: size * 2,
-      margin: 1,
+      margin: 2,
       color: {
         dark: '#0F172A',
         light: '#FFFFFF',
@@ -52,7 +52,8 @@ export const QrCodeCanvas = ({ value, size = 176, className = '' }: QrCodeCanvas
       alt={`QR Pass ${value}`}
       width={size}
       height={size}
-      className={`rounded-xl border border-slate-200/80 bg-white p-1.5 shadow-sm ${className}`}
+      style={{ imageRendering: 'pixelated' }}
+      className={`rounded-xl border border-slate-200/80 bg-white p-2.5 shadow-sm ${className}`}
     />
   );
 };

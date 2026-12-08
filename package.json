@@ -15,6 +15,7 @@
     "@supabase/supabase-js": "^2.117.3",
     "clsx": "^2.1.1",
     "date-fns": "^4.4.0",
+    "html5-qrcode": "^2.3.9",
     "lucide-react": "^1.48.0",
     "next": "14.2.35",
     "prisma": "^8.0.0-rc.17",

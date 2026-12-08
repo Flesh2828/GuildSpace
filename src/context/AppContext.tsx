@@ -24,13 +24,28 @@ import { StorageService } from '@/lib/storage';
 import { INITIAL_USERS, INITIAL_REPORT_SCHEDULE } from '@/lib/data';
 import { supabase } from '@/lib/supabase';
 import {
+  getRoleDisplayLabel,
   isAdminRole,
   isPengelolaRole,
   mapSupabaseProfileToUser,
   SupabaseAuthUserLike,
 } from '@/lib/authHelpers';
 import { UII_INSTITUTION_NAME } from '@/lib/uiiDirectory';
-import { validateGeofence, verifyDynamicQrToken } from '@/lib/qrGeofence';
+import {
+  parseReservationQrPayload,
+  validateGeofence,
+  verifyDynamicQrToken,
+  verifyReservationProofToken,
+} from '@/lib/qrGeofence';
+
+export interface AdminQrVerifyResult {
+  success: boolean;
+  action: 'APPROVED' | 'CHECKED_IN' | 'ALREADY_VERIFIED' | 'ERROR';
+  message: string;
+  reservation?: Reservation;
+  roomName?: string;
+  requesterRoleLabel?: string;
+}
 
 interface Toast {
   id: string;
@@ -150,6 +165,10 @@ interface AppContextType {
       userLng?: number;
     }
   ) => { success: boolean; error?: string; distanceMeters?: number };
+  verifyAdminQrScan: (rawQrPayload: string) => Promise<AdminQrVerifyResult>;
+  refreshReservationsFromCloud: () => Promise<void>;
+  autoOpenQrReservationId: string | null;
+  setAutoOpenQrReservationId: (id: string | null) => void;
   expireGhostBooking: (id: string) => { success: boolean; error?: string };
   runAutoReleaseNow: () => number;
   saveRoom: (room: Room) => void;
@@ -287,6 +306,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   const [verificationRequests, setVerificationRequests] = useState<User[]>([]);
   const [selectedRoomForBooking, setSelectedRoomForBooking] = useState<Room | null>(null);
   const [bookingSlotPrefill, setBookingSlotPrefill] = useState<BookingSlotPrefill | null>(null);
+  const [autoOpenQrReservationId, setAutoOpenQrReservationId] = useState<string | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
 
   const removeToast = React.useCallback((id: string) => {
@@ -1622,6 +1642,288 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     return { ...res, distanceMeters };
   };
 
+  const refreshReservationsFromCloud = React.useCallback(async () => {
+    await fetchFromSupabase();
+  }, [fetchFromSupabase]);
+
+  const verifyAdminQrScan = async (rawQrPayload: string): Promise<AdminQrVerifyResult> => {
+    if (!isAdminRole(currentUser.role)) {
+      const errMsg =
+        'Akses ditolak: Hanya Admin Sarpras yang berwenang memverifikasi QR reservasi.';
+      addToast(errMsg, 'error');
+      return { success: false, action: 'ERROR', message: errMsg };
+    }
+
+    const parsed = parseReservationQrPayload(rawQrPayload);
+    if (!parsed.valid || !parsed.reservationId) {
+      const errMsg = parsed.error || 'Format QR tidak dikenali sebagai bukti reservasi GuildSpace.';
+      addToast(errMsg, 'error');
+      return { success: false, action: 'ERROR', message: errMsg };
+    }
+
+    let target = StorageService.getReservations().find(
+      (r) => r.id.toLowerCase() === parsed.reservationId!.toLowerCase()
+    );
+
+    try {
+      const { data: remoteRow } = await supabase
+        .from('reservations')
+        .select('*')
+        .ilike('id', parsed.reservationId)
+        .maybeSingle();
+
+      if (remoteRow) {
+        const mapped = mapRemoteReservation(remoteRow as Record<string, unknown>);
+        StorageService.syncFromRemote([mapped]);
+        target = StorageService.getReservations().find((r) => r.id === mapped.id) || mapped;
+      }
+    } catch (e) {
+      console.warn('Supabase reservation lookup for QR scan skipped:', e);
+    }
+
+    if (!target) {
+      const errMsg = 'Bukti QR tidak valid: Reservasi tidak ditemukan di sistem.';
+      addToast(errMsg, 'error');
+      return { success: false, action: 'ERROR', message: errMsg };
+    }
+
+    const roomName =
+      StorageService.getRooms().find((rm) => rm.id === target!.roomId)?.name || target.roomId;
+
+    let requesterUser =
+      StorageService.getUsers().find((u) => u.id === target!.userId) ||
+      allUsers.find((u) => u.id === target!.userId);
+
+    if (!requesterUser && target.userId) {
+      try {
+        const { data: profileRow } = await supabase
+          .from('profiles')
+          .select('role')
+          .eq('id', target.userId)
+          .maybeSingle();
+        if (profileRow?.role) {
+          requesterUser = {
+            id: target.userId,
+            name: target.userName,
+            email: '',
+            role: String(profileRow.role).toUpperCase() as UserRole,
+            department: '',
+          };
+        }
+      } catch {
+        // fallback ke label default jika query profil dilewati
+      }
+    }
+
+    const requesterRoleLabel = requesterUser
+      ? getRoleDisplayLabel(requesterUser.role)
+      : 'Mahasiswa / Dosen';
+
+    if (parsed.roomId && parsed.roomId !== target.roomId) {
+      const errMsg = 'Bukti QR tidak cocok dengan ruangan pada reservasi ini.';
+      addToast(errMsg, 'error');
+      return {
+        success: false,
+        action: 'ERROR',
+        message: errMsg,
+        reservation: target,
+        roomName,
+        requesterRoleLabel,
+      };
+    }
+
+    if (parsed.proofToken) {
+      const proofCheck = verifyReservationProofToken(target, parsed.proofToken);
+      if (!proofCheck.valid) {
+        const errMsg = proofCheck.reason || 'Token bukti QR tidak valid.';
+        addToast(errMsg, 'error');
+        return {
+          success: false,
+          action: 'ERROR',
+          message: errMsg,
+          reservation: target,
+          roomName,
+          requesterRoleLabel,
+        };
+      }
+    } else if (parsed.dynamicToken) {
+      const tokenCheck = verifyDynamicQrToken(target, parsed.dynamicToken);
+      if (!tokenCheck.valid) {
+        const errMsg = tokenCheck.reason || 'Token QR dinamis kedaluwarsa atau tidak cocok.';
+        addToast(errMsg, 'error');
+        return {
+          success: false,
+          action: 'ERROR',
+          message: errMsg,
+          reservation: target,
+          roomName,
+          requesterRoleLabel,
+        };
+      }
+    } else if (parsed.source !== 'MANUAL_ID') {
+      const errMsg = 'QR tidak menyertakan token verifikasi bukti reservasi.';
+      addToast(errMsg, 'error');
+      return {
+        success: false,
+        action: 'ERROR',
+        message: errMsg,
+        reservation: target,
+        roomName,
+        requesterRoleLabel,
+      };
+    }
+
+    const tokenUsed = parsed.proofToken || parsed.dynamicToken || null;
+
+    if (target.status === 'PENDING') {
+      const res = StorageService.updateReservationStatus(
+        target.id,
+        'APPROVED',
+        currentUser,
+        'Bukti QR Reservasi valid — otomatis disetujui melalui Scan QR Admin.'
+      );
+      if (!res.success) {
+        const errMsg = res.error || 'Gagal menyetujui reservasi.';
+        addToast(errMsg, 'error');
+        return {
+          success: false,
+          action: 'ERROR',
+          message: errMsg,
+          reservation: target,
+          roomName,
+          requesterRoleLabel,
+        };
+      }
+
+      try {
+        const { error: sbErr } = await supabase
+          .from('reservations')
+          .update({
+            status: 'APPROVED',
+            dynamic_qr_token: tokenUsed,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', target.id);
+        if (sbErr) {
+          await supabase.from('reservations').update({ status: 'APPROVED' }).eq('id', target.id);
+        }
+        await fetchFromSupabase();
+      } catch (e) {
+        console.warn('Supabase approve via QR sync skipped:', e);
+      }
+
+      refreshData();
+      const updated =
+        StorageService.getReservations().find((r) => r.id === target!.id) || {
+          ...target,
+          status: 'APPROVED' as const,
+        };
+      addToast(`Bukti QR valid! Reservasi ${target.id} otomatis disetujui Admin.`, 'success');
+      void dispatchExternalNotification(
+        'BOOKING_APPROVED',
+        `Reservasi ${target.id} Disetujui via QR`,
+        `Bukti QR ${target.userName} (${requesterRoleLabel}) untuk ${roomName} terverifikasi dan disetujui langsung oleh Admin.`
+      );
+
+      return {
+        success: true,
+        action: 'APPROVED',
+        message: 'Bukti QR valid! Reservasi otomatis disetujui oleh Admin.',
+        reservation: updated,
+        roomName,
+        requesterRoleLabel,
+      };
+    }
+
+    if (target.status === 'APPROVED') {
+      const res = StorageService.checkInReservation(target.id, currentUser, {
+        dynamicQrToken: tokenUsed || undefined,
+      });
+      if (!res.success) {
+        const errMsg = res.error || 'Gagal memverifikasi check-in QR.';
+        addToast(errMsg, 'error');
+        return {
+          success: false,
+          action: 'ERROR',
+          message: errMsg,
+          reservation: target,
+          roomName,
+          requesterRoleLabel,
+        };
+      }
+
+      const checkedInAt = new Date().toISOString();
+      try {
+        const { error: sbErr } = await supabase
+          .from('reservations')
+          .update({
+            status: 'IN_USE',
+            checked_in_at: checkedInAt,
+            dynamic_qr_token: tokenUsed,
+            updated_at: checkedInAt,
+          })
+          .eq('id', target.id);
+        if (sbErr) {
+          await supabase.from('reservations').update({ status: 'IN_USE' }).eq('id', target.id);
+        }
+        await fetchFromSupabase();
+      } catch (e) {
+        console.warn('Supabase check-in via QR sync skipped:', e);
+      }
+
+      refreshData();
+      const updated =
+        StorageService.getReservations().find((r) => r.id === target!.id) || {
+          ...target,
+          status: 'IN_USE' as const,
+          checkedInAt,
+        };
+      addToast(
+        `Check-In QR ${target.id} terverifikasi Admin! Ruangan kini Aktif Digunakan.`,
+        'success'
+      );
+      void dispatchExternalNotification(
+        'CHECK_IN',
+        `QR Check-In Terverifikasi Admin (${target.id})`,
+        `${target.userName} (${requesterRoleLabel}) telah diverifikasi hadir oleh Admin di ${roomName}.`
+      );
+
+      return {
+        success: true,
+        action: 'CHECKED_IN',
+        message: 'Check-In QR terverifikasi Admin! Ruangan kini Aktif Digunakan.',
+        reservation: updated,
+        roomName,
+        requesterRoleLabel,
+      };
+    }
+
+    if (target.status === 'IN_USE') {
+      const infoMsg =
+        'Reservasi ini sudah diverifikasi sebelumnya dan ruangan sedang Aktif Digunakan.';
+      addToast(`Reservasi ${target.id} sudah berstatus Aktif Digunakan.`, 'info');
+      return {
+        success: true,
+        action: 'ALREADY_VERIFIED',
+        message: infoMsg,
+        reservation: target,
+        roomName,
+        requesterRoleLabel,
+      };
+    }
+
+    const errMsg = `Reservasi ${target.id} berstatus ${target.status} dan tidak dapat diverifikasi.`;
+    addToast(errMsg, 'error');
+    return {
+      success: false,
+      action: 'ERROR',
+      message: errMsg,
+      reservation: target,
+      roomName,
+      requesterRoleLabel,
+    };
+  };
+
   const expireGhostBooking = (id: string) => {
     const res = StorageService.expireGhostBooking(id, currentUser);
     if (res.success) {
@@ -2025,6 +2327,10 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
         rejectReservation,
         cancelReservation,
         checkInReservation,
+        verifyAdminQrScan,
+        refreshReservationsFromCloud,
+        autoOpenQrReservationId,
+        setAutoOpenQrReservationId,
         expireGhostBooking,
         runAutoReleaseNow,
         saveRoom,
